@@ -111,7 +111,6 @@ def fetch_index_context():
 
 @st.cache_data(ttl=300)
 def scan_all_fno_stocks(tickers):
-    """Scans all F&O stocks once and returns full universe data for Bottom-Up Breadth + Gainers/Losers filtering."""
     all_rows = []
     data_d = yf.download(tickers, period="20d", interval="1d", group_by="ticker", progress=False, threads=True)
     data_i = yf.download(tickers, period="5d", interval="5m", group_by="ticker", progress=False, threads=True)
@@ -218,7 +217,6 @@ def scan_all_fno_stocks(tickers):
 
 
 def compute_bottom_up_breadth(full_df):
-    """Builds Bottom-Up Sector & Market Breadth from individual stock price action."""
     if full_df.empty:
         return pd.DataFrame()
     grouped = full_df.groupby("Sector").agg(
@@ -244,7 +242,6 @@ def compute_bottom_up_breadth(full_df):
 
 
 def fetch_stock_news(symbol, max_items=4):
-    """Bulletproof RSS fetcher using requests + safe URL encoding (fixes M&M InvalidURL errors)."""
     try:
         clean_sym = symbol.replace("&", "and")
         params = urllib.parse.urlencode({
@@ -264,7 +261,6 @@ def fetch_stock_news(symbol, max_items=4):
 
 def run_gemini_analyst(api_key, index_df, breadth_df, gainers_df, losers_df):
     clean_key = api_key.strip().strip('"').strip("'")
-    client = genai.Client(api_key=clean_key)
     top_candidates = pd.concat([gainers_df.head(4), losers_df.head(4)], ignore_index=True)
 
     stock_blocks = []
@@ -296,11 +292,10 @@ def run_gemini_analyst(api_key, index_df, breadth_df, gainers_df, losers_df):
     ]
     prompt = "\n\n".join(prompt_lines)
 
-        last_err = ""
+    last_err = ""
     for api_ver in ["v1beta", "v1"]:
         try:
             ver_client = genai.Client(api_key=clean_key, http_options={"api_version": api_ver})
-            # Auto-discover active Flash models enabled for this API key
             available = [
                 m.name.replace("models/", "")
                 for m in ver_client.models.list()
@@ -319,6 +314,7 @@ def run_gemini_analyst(api_key, index_df, breadth_df, gainers_df, losers_df):
             continue
 
     return f"⚠️ **Gemini API Notice:** Could not generate report (`{last_err}`)."
+
 
 def plot_intraday_chart(ticker, pdh, pdl, orb_h, orb_l):
     df = yf.download(ticker, period="2d", interval="5m", progress=False)
@@ -368,7 +364,7 @@ with st.sidebar:
     api_key = st.secrets.get("GEMINI_API_KEY", "")
     if not api_key:
         api_key = st.text_input("Enter Free Gemini API Key", type="password")
-    if st.button("🔄 Refresh Market Scan", use_container_width=True):
+    if st.button("🔄 Refresh Market Scan", width="stretch"):
         st.cache_data.clear()
 
 # 1. TOP-DOWN INDEX CONTEXT
@@ -400,16 +396,16 @@ else:
     dec_count = int((full_df["Day Chg %"] < 0).sum())
     above_vwap_count = int((full_df["LTP"] > full_df["VWAP"]).sum())
     high_rvol_count = int((full_df["RVOL"] >= min_rvol).sum())
+    breadth_df = compute_bottom_up_breadth(full_df)
 
     b1, b2, b3, b4 = st.columns(4)
     b1.metric("F&O Advance / Decline", f"{adv_count} Adv / {dec_count} Dec", f"Ratio: {round(adv_count / max(dec_count, 1), 2)}")
     b2.metric("Stocks Above VWAP", f"{above_vwap_count} / {len(full_df)}", f"{round((above_vwap_count / len(full_df)) * 100, 1)}% Bullish Control")
     b3.metric(f"High RVOL Stocks (≥{min_rvol}x)", f"{high_rvol_count}", "Institutional Activity")
-    b4.metric("Strongest Bottom-Up Sector", compute_bottom_up_breadth(full_df).iloc[0]["Sector"], f"{compute_bottom_up_breadth(full_df).iloc[0]['Avg_Chg_Pct']}% Avg")
+    b4.metric("Strongest Bottom-Up Sector", breadth_df.iloc[0]["Sector"], f"{breadth_df.iloc[0]['Avg_Chg_Pct']}% Avg")
 
     with st.expander("View Bottom-Up Sector Accumulation / Distribution Breakdown", expanded=True):
-        breadth_df = compute_bottom_up_breadth(full_df)
-        st.dataframe(breadth_df, use_container_width=True, hide_index=True)
+        st.dataframe(breadth_df, width="stretch", hide_index=True)
 
     st.divider()
 
@@ -419,8 +415,6 @@ else:
 
     if filtered_df.empty:
         st.warning("No stocks currently meet your strict RVOL & ATR thresholds. Lower the sidebar sliders slightly.")
-        gainers_df = pd.DataFrame()
-        losers_df = pd.DataFrame()
     else:
         risk_per_share = (filtered_df["LTP"] - filtered_df["Suggested SL"]).abs().replace(0, np.nan)
         filtered_df["MIS Qty"] = (max_risk_rs / risk_per_share).fillna(0).astype(int)
@@ -443,13 +437,13 @@ else:
             if gainers_df.empty:
                 st.info("No bullish high-RVOL gainers match current filters.")
             else:
-                st.dataframe(gainers_df[display_cols], use_container_width=True, hide_index=True)
+                st.dataframe(gainers_df[display_cols], width="stretch", hide_index=True)
 
         with tab_short:
             if losers_df.empty:
                 st.info("No bearish high-RVOL losers match current filters.")
             else:
-                st.dataframe(losers_df[display_cols], use_container_width=True, hide_index=True)
+                st.dataframe(losers_df[display_cols], width="stretch", hide_index=True)
 
         # 4. AI CATALYST & CONFLUENCE ANALYST
         st.divider()
@@ -472,4 +466,4 @@ else:
             sel_row["Ticker"], sel_row["PDH"], sel_row["PDL"],
             sel_row["15m ORB High"], sel_row["15m ORB Low"]
         )
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
