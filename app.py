@@ -1,4 +1,5 @@
 import streamlit as st
+import streamlit.components.v1 as components
 import yfinance as yf
 import pandas as pd
 import numpy as np
@@ -6,11 +7,23 @@ import feedparser
 import requests
 import urllib.parse
 import io
+import pytz
 import plotly.graph_objects as go
 from google import genai
-from datetime import datetime
+from datetime import datetime, time
 
 st.set_page_config(page_title="NSE AI Intraday Desk", page_icon="📈", layout="wide")
+
+IST = pytz.timezone("Asia/Kolkata")
+
+def get_ist_now():
+    return datetime.now(IST)
+
+def is_nse_market_open(now_ist):
+    if now_ist.weekday() >= 5:  # Saturday=5, Sunday=6
+        return False
+    current_t = now_ist.time()
+    return time(9, 15) <= current_t <= time(15, 30)
 
 INDICES = {
     "NIFTY 50": "^NSEI",
@@ -78,7 +91,7 @@ def get_nse_fno_universe():
     return FALLBACK_FNO
 
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=240)
 def fetch_index_context():
     summary = []
     for name, ticker in INDICES.items():
@@ -109,7 +122,36 @@ def fetch_index_context():
     return pd.DataFrame(summary)
 
 
-@st.cache_data(ttl=300)
+def detect_invalidation_status(today_df, ltp, vwap, pdh, pdl, orb_high, orb_low, day_chg_pct, atr_pct):
+    """Detects failed breakouts/breakdowns, VWAP loss, and ATR exhaustion."""
+    day_high = float(today_df["High"].max())
+    day_low = float(today_df["Low"].min())
+    day_range_pct = ((day_high - day_low) / max(day_low, 1)) * 100
+    atr_used_pct = (day_range_pct / max(atr_pct, 0.1)) * 100
+
+    if day_chg_pct >= 0:
+        if day_high > pdh and ltp < pdh and ltp < vwap:
+            return "⚠️ BULL TRAP: Failed PDH + Lost VWAP", True
+        if day_high > orb_high and ltp < orb_high and ltp < vwap:
+            return "⚠️ INVALIDATED: Failed 15m ORB + Below VWAP", True
+        if ltp < vwap:
+            return "⚠️ CAUTION: Below VWAP (Wait for Reclaim)", True
+        if atr_used_pct >= 90:
+            return f"⚠️ ATR EXHAUSTED ({round(atr_used_pct)}% Daily Range Used)", True
+        return "✅ CLEAN: Holding Above VWAP", False
+    else:
+        if day_low < pdl and ltp > pdl and ltp > vwap:
+            return "⚠️ BEAR TRAP: Failed PDL + Reclaimed VWAP", True
+        if day_low < orb_low and ltp > orb_low and ltp > vwap:
+            return "⚠️ INVALIDATED: Failed 15m ORB + Above VWAP", True
+        if ltp > vwap:
+            return "⚠️ CAUTION: Above VWAP (Short Squeeze Risk)", True
+        if atr_used_pct >= 90:
+            return f"⚠️ ATR EXHAUSTED ({round(atr_used_pct)}% Daily Range Used)", True
+        return "✅ CLEAN: Holding Below VWAP", False
+
+
+@st.cache_data(ttl=240)
 def scan_all_fno_stocks(tickers):
     all_rows = []
     data_d = yf.download(tickers, period="20d", interval="1d", group_by="ticker", progress=False, threads=True)
@@ -193,6 +235,10 @@ def scan_all_fno_stocks(tickers):
                     setup = "FADE RISK: Red but Above VWAP"
                     sl_level = pdh * 1.003
 
+            inv_status, is_inv = detect_invalidation_status(
+                today_df, ltp, vwap, pdh, pdl, orb_high, orb_low, day_chg_pct, atr_pct
+            )
+
             all_rows.append({
                 "Symbol": sym,
                 "Sector": sector,
@@ -208,7 +254,9 @@ def scan_all_fno_stocks(tickers):
                 "15m ORB High": round(orb_high, 2),
                 "15m ORB Low": round(orb_low, 2),
                 "Suggested SL": round(sl_level, 2),
-                "Setup": setup
+                "Setup": setup,
+                "Invalidation Status": inv_status,
+                "Is_Invalidated": is_inv
             })
         except Exception:
             continue
@@ -261,7 +309,11 @@ def fetch_stock_news(symbol, max_items=4):
 
 def run_gemini_analyst(api_key, index_df, breadth_df, gainers_df, losers_df):
     clean_key = api_key.strip().strip('"').strip("'")
-    top_candidates = pd.concat([gainers_df.head(4), losers_df.head(4)], ignore_index=True)
+    clean_gainers = gainers_df[~gainers_df["Is_Invalidated"]].head(4)
+    clean_losers = losers_df[~losers_df["Is_Invalidated"]].head(4)
+    top_candidates = pd.concat([clean_gainers, clean_losers], ignore_index=True)
+    if top_candidates.empty:
+        top_candidates = pd.concat([gainers_df.head(3), losers_df.head(3)], ignore_index=True)
 
     stock_blocks = []
     for _, row in top_candidates.iterrows():
@@ -271,7 +323,7 @@ def run_gemini_analyst(api_key, index_df, breadth_df, gainers_df, losers_df):
             f"Gap: {row['Gap %']}% | RVOL: {row['RVOL']}x | ATR: {row['ATR %']}%\n"
             f"Levels -> PDH: Rs {row['PDH']}, PDL: Rs {row['PDL']}, VWAP: Rs {row['VWAP']}, "
             f"15m ORB: Rs {row['15m ORB Low']} - Rs {row['15m ORB High']}\n"
-            f"Quant Signal: {row['Setup']}\n"
+            f"Quant Signal: {row['Setup']} | Invalidation Check: {row['Invalidation Status']}\n"
             f"Recent Headlines:\n{news}\n"
         )
         stock_blocks.append(block)
@@ -316,7 +368,7 @@ def run_gemini_analyst(api_key, index_df, breadth_df, gainers_df, losers_df):
     return f"⚠️ **Gemini API Notice:** Could not generate report (`{last_err}`)."
 
 
-def plot_intraday_chart(ticker, pdh, pdl, orb_h, orb_l):
+def plot_intraday_chart(ticker, pdh, pdl, orb_h, orb_l, day_chg_pct, inv_status):
     df = yf.download(ticker, period="2d", interval="5m", progress=False)
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
@@ -324,6 +376,9 @@ def plot_intraday_chart(ticker, pdh, pdl, orb_h, orb_l):
     today_df = df[df.index.date == latest_date].copy()
     tp = (today_df["High"] + today_df["Low"] + today_df["Close"]) / 3
     today_df["VWAP"] = (tp * today_df["Volume"]).cumsum() / today_df["Volume"].cumsum()
+    latest_vwap = float(today_df["VWAP"].iloc[-1])
+    chart_min = float(today_df["Low"].min()) * 0.998
+    chart_max = float(today_df["High"].max()) * 1.002
 
     fig = go.Figure()
     fig.add_trace(go.Candlestick(
@@ -334,38 +389,91 @@ def plot_intraday_chart(ticker, pdh, pdl, orb_h, orb_l):
         x=today_df.index, y=today_df["VWAP"], mode="lines",
         line=dict(color="orange", width=2), name="VWAP"
     ))
+
+    # Visual Invalidation Zone Shading (Red shaded danger zone below VWAP for Longs, above VWAP for Shorts)
+    if day_chg_pct >= 0:
+        fig.add_hrect(
+            y0=chart_min, y1=latest_vwap,
+            fillcolor="rgba(255, 50, 50, 0.12)", line_width=0,
+            annotation_text="LONG INVALIDATION ZONE (Below VWAP)",
+            annotation_position="bottom right"
+        )
+        # Highlight any 5m candles that closed below VWAP as red warning markers
+        trap_bars = today_df[today_df["Close"] < today_df["VWAP"]]
+        if not trap_bars.empty:
+            fig.add_trace(go.Scatter(
+                x=trap_bars.index, y=trap_bars["Low"] * 0.999,
+                mode="markers", marker=dict(color="red", size=9, symbol="triangle-down"),
+                name="Invalidation Candle (< VWAP)"
+            ))
+    else:
+        fig.add_hrect(
+            y0=latest_vwap, y1=chart_max,
+            fillcolor="rgba(255, 50, 50, 0.12)", line_width=0,
+            annotation_text="SHORT INVALIDATION ZONE (Above VWAP)",
+            annotation_position="top right"
+        )
+        trap_bars = today_df[today_df["Close"] > today_df["VWAP"]]
+        if not trap_bars.empty:
+            fig.add_trace(go.Scatter(
+                x=trap_bars.index, y=trap_bars["High"] * 1.001,
+                mode="markers", marker=dict(color="red", size=9, symbol="triangle-up"),
+                name="Invalidation Candle (> VWAP)"
+            ))
+
     fig.add_hline(y=pdh, line_dash="dash", line_color="green", annotation_text="PDH")
     fig.add_hline(y=pdl, line_dash="dash", line_color="red", annotation_text="PDL")
     fig.add_hline(y=orb_h, line_dash="dot", line_color="cyan", annotation_text="15m ORB High")
     fig.add_hline(y=orb_l, line_dash="dot", line_color="magenta", annotation_text="15m ORB Low")
     fig.update_layout(
-        title=f"{ticker.replace('.NS', '')} — 5-Minute Intraday Chart with VWAP, PDH/PDL & 15m ORB",
-        xaxis_rangeslider_visible=False, height=460, template="plotly_dark"
+        title=f"{ticker.replace('.NS', '')} — 5m Execution Chart | Status: {inv_status}",
+        xaxis_rangeslider_visible=False, height=490, template="plotly_dark"
     )
     return fig
 
 
 # ---------------------------------------------------------
-# DASHBOARD UI
+# DASHBOARD UI & IST AUTO-REFRESH ENGINE
 # ---------------------------------------------------------
+now_ist = get_ist_now()
+market_open = is_nse_market_open(now_ist)
 fno_list = get_nse_fno_universe()
+
 st.title("📊 NSE AI Intraday Catalyst & Confluence Screener")
-st.caption(f"Scanning {len(fno_list)} NSE F&O Stocks | Top-Down + Bottom-Up Breadth | Last Refreshed: {datetime.now().strftime('%d %b %Y, %I:%M %p IST')}")
+status_badge = "🟢 NSE LIVE SESSION (9:15 AM – 3:30 PM IST)" if market_open else "🔴 NSE MARKET CLOSED (Showing Last Session Data)"
+st.caption(f"{status_badge} | Scanning {len(fno_list)} NSE F&O Stocks | IST Time: {now_ist.strftime('%d %b %Y, %I:%M %p IST')}")
 
 with st.sidebar:
     st.header("⚙️ Desk Parameters")
+    auto_refresh = st.toggle("⏱️ Auto-Refresh (5m Market Hours)", value=True)
+    if auto_refresh:
+        if market_open:
+            st.success("Live Auto-Refresh Active (Every 5 mins)")
+            # Automatically triggers a clean reload every 300 seconds during NSE market hours
+            components.html(
+                "<script>setTimeout(function(){ window.parent.location.reload(); }, 300000);</script>",
+                height=0
+            )
+        else:
+            st.info("Auto-Refresh paused (Outside 9:15 AM – 3:30 PM IST)")
+
+    st.divider()
     capital = st.number_input("Trading Capital (₹)", min_value=10000, value=100000, step=10000)
     risk_pct = st.slider("Max Risk per Trade (%)", min_value=0.5, max_value=3.0, value=1.0, step=0.25)
     max_risk_rs = capital * (risk_pct / 100)
     st.info(f"**Max Risk / Trade:** ₹{max_risk_rs:,.0f}")
+
     st.divider()
     min_rvol = st.slider("Min Relative Volume (RVOL)", 0.5, 4.0, 1.3, 0.1)
     min_atr = st.slider("Min 14-Day ATR (%)", 1.0, 5.0, 1.8, 0.2)
+    hide_invalidated = st.checkbox("Hide Invalidated / Trap Setups", value=False)
+
     api_key = st.secrets.get("GEMINI_API_KEY", "")
     if not api_key:
         api_key = st.text_input("Enter Free Gemini API Key", type="password")
-    if st.button("🔄 Refresh Market Scan", width="stretch"):
+    if st.button("🔄 Refresh Market Scan Now", width="stretch"):
         st.cache_data.clear()
+        st.rerun()
 
 # 1. TOP-DOWN INDEX CONTEXT
 st.subheader("1. Top-Down Filter: Benchmark & Sector Indices")
@@ -384,11 +492,11 @@ if not index_df.empty:
 st.divider()
 
 # Scan Full Universe Once
-with st.spinner(f"Scanning {len(fno_list)} NSE F&O stocks for Bottom-Up Breadth, RVOL, ATR, VWAP & 15m ORB..."):
+with st.spinner(f"Scanning {len(fno_list)} NSE F&O stocks for Bottom-Up Breadth, RVOL, ATR, VWAP & Invalidation Alerts..."):
     full_df = scan_all_fno_stocks(fno_list)
 
 if full_df.empty:
-    st.warning("Market data temporarily unavailable. Click Refresh Market Scan in the sidebar.")
+    st.warning("Market data temporarily unavailable. Click Refresh Market Scan Now in the sidebar.")
 else:
     # 2. BOTTOM-UP (TOP-UP) BREADTH & SECTOR ACCUMULATION
     st.subheader("2. Bottom-Up Filter ('Top-Up'): F&O Market Breadth & Sector Flow")
@@ -409,24 +517,31 @@ else:
 
     st.divider()
 
-    # 3. SEPARATE TOP GAINERS & TOP LOSERS TABLES
+    # 3. SEPARATE TOP GAINERS & TOP LOSERS TABLES WITH INVALIDATION STATUS
     st.subheader("3. Filtered High-RVOL Gainers (Longs) vs. Losers (Shorts)")
     filtered_df = full_df[(full_df["RVOL"] >= min_rvol) & (full_df["ATR %"] >= min_atr)].copy()
+    if hide_invalidated and not filtered_df.empty:
+        filtered_df = filtered_df[~filtered_df["Is_Invalidated"]].copy()
 
     if filtered_df.empty:
-        st.warning("No stocks currently meet your strict RVOL & ATR thresholds. Lower the sidebar sliders slightly.")
+        st.warning("No stocks currently meet your filters. Lower the sidebar sliders or uncheck 'Hide Invalidated Setups'.")
     else:
         risk_per_share = (filtered_df["LTP"] - filtered_df["Suggested SL"]).abs().replace(0, np.nan)
         filtered_df["MIS Qty"] = (max_risk_rs / risk_per_share).fillna(0).astype(int)
         filtered_df["MIS Margin (5x)"] = ((filtered_df["MIS Qty"] * filtered_df["LTP"]) / 5).round(0).astype(int)
 
         display_cols = [
-            "Symbol", "Sector", "LTP", "Day Chg %", "Gap %", "RVOL", "ATR %",
-            "VWAP", "PDH", "PDL", "Suggested SL", "MIS Qty", "MIS Margin (5x)", "Setup"
+            "Symbol", "Sector", "LTP", "Day Chg %", "RVOL", "ATR %",
+            "VWAP", "PDH", "PDL", "Suggested SL", "MIS Qty", "Setup", "Invalidation Status"
         ]
 
-        gainers_df = filtered_df[filtered_df["Day Chg %"] >= 0].sort_values(by=["RVOL", "Day Chg %"], ascending=[False, False]).reset_index(drop=True)
-        losers_df = filtered_df[filtered_df["Day Chg %"] < 0].sort_values(by=["RVOL", "Day Chg %"], ascending=[False, True]).reset_index(drop=True)
+        gainers_df = filtered_df[filtered_df["Day Chg %"] >= 0].sort_values(
+            by=["Is_Invalidated", "RVOL", "Day Chg %"], ascending=[True, False, False]
+        ).reset_index(drop=True)
+
+        losers_df = filtered_df[filtered_df["Day Chg %"] < 0].sort_values(
+            by=["Is_Invalidated", "RVOL", "Day Chg %"], ascending=[True, False, True]
+        ).reset_index(drop=True)
 
         tab_long, tab_short = st.tabs([
             f"🟢 Top Gainers / Long Setups ({len(gainers_df)})",
@@ -456,14 +571,21 @@ else:
                     ai_report = run_gemini_analyst(api_key, index_df, breadth_df, gainers_df, losers_df)
                     st.markdown(ai_report)
 
-        # 5. INTERACTIVE 5-MIN CHART INSPECTOR
+        # 5. INTERACTIVE 5-MIN CHART INSPECTOR WITH VISUAL INVALIDATION ZONES
         st.divider()
-        st.subheader("5. 🕯️ 5-Minute Execution Chart Inspector")
+        st.subheader("5. 🕯️ 5-Minute Execution Chart Inspector (with Invalidation Zones)")
         all_filtered_syms = pd.concat([gainers_df, losers_df], ignore_index=True)["Symbol"].tolist()
         selected_sym = st.selectbox("Select Stock from Gainers or Losers to Inspect", all_filtered_syms)
         sel_row = filtered_df[filtered_df["Symbol"] == selected_sym].iloc[0]
+
+        if sel_row["Is_Invalidated"]:
+            st.error(f"**Alert on {selected_sym}:** {sel_row['Invalidation Status']} — Avoid chasing until price reclaims structure.")
+        else:
+            st.success(f"**Status on {selected_sym}:** {sel_row['Invalidation Status']}")
+
         fig = plot_intraday_chart(
             sel_row["Ticker"], sel_row["PDH"], sel_row["PDL"],
-            sel_row["15m ORB High"], sel_row["15m ORB Low"]
+            sel_row["15m ORB High"], sel_row["15m ORB Low"],
+            sel_row["Day Chg %"], sel_row["Invalidation Status"]
         )
         st.plotly_chart(fig, width="stretch")
