@@ -185,11 +185,15 @@ def screen_fno_stocks(tickers, min_rvol, min_atr_pct):
 
 
 def fetch_stock_news(symbol, max_items=4):
-    query = urllib.parse.quote(f"{symbol} NSE stock news India")
-    rss_url = f"https://google.com{query}&hl=en-IN&gl=IN&ceid=IN:en"
-    feed = feedparser.parse(rss_url)
-    headlines = [f"- {entry.title} ({entry.get('published', '')[:16]})" for entry in feed.entries[:max_items]]
-    return "\n".join(headlines) if headlines else "- No major overnight RSS headlines found."
+    try:
+        clean_sym = symbol.replace("&", "and")
+        query = urllib.parse.quote_plus(f"{clean_sym} NSE stock news India")
+        rss_url = f"https://google.com{query}&hl=en-IN&gl=IN&ceid=IN:en"
+        feed = feedparser.parse(rss_url)
+        headlines = [f"- {entry.title} ({entry.get('published', '')[:16]})" for entry in feed.entries[:max_items]]
+        return "\n".join(headlines) if headlines else "- No major overnight RSS headlines found."
+    except Exception:
+        return "- News feed temporarily unavailable for this ticker."
 
 
 def run_gemini_analyst(api_key, index_df, candidates_df):
