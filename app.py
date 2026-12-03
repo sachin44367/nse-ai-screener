@@ -263,7 +263,8 @@ def fetch_stock_news(symbol, max_items=4):
 
 
 def run_gemini_analyst(api_key, index_df, breadth_df, gainers_df, losers_df):
-    client = genai.Client(api_key=api_key)
+    clean_key = api_key.strip().strip('"').strip("'")
+    client = genai.Client(api_key=clean_key)
     top_candidates = pd.concat([gainers_df.head(4), losers_df.head(4)], ignore_index=True)
 
     stock_blocks = []
@@ -294,8 +295,17 @@ def run_gemini_analyst(api_key, index_df, breadth_df, gainers_df, losers_df):
         "3. Pick the TOP 2 LONG setups (from Gainers) and TOP 2 SHORT setups (from Losers) with exact Entry Zone, Structural Stop-Loss, Target 1 (1:1.5 R:R), and Invalidation Warning."
     ]
     prompt = "\n\n".join(prompt_lines)
-    response = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
-    return response.text
+
+    last_err = ""
+    for model_name in ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"]:
+        try:
+            response = client.models.generate_content(model=model_name, contents=prompt)
+            return response.text
+        except Exception as e:
+            last_err = str(e)
+            continue
+
+    return f"⚠️ **Gemini API Notice:** Could not generate report (`{last_err}`). Please verify that your active key from Google AI Studio is saved in Streamlit **Manage app → Settings → Secrets**."
 
 
 def plot_intraday_chart(ticker, pdh, pdl, orb_h, orb_l):
