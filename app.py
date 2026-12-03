@@ -3,8 +3,8 @@ import yfinance as yf
 import pandas as pd
 import numpy as np
 import feedparser
+import requests
 import urllib.parse
-import urllib.request
 import io
 import plotly.graph_objects as go
 from google import genai
@@ -18,6 +18,27 @@ INDICES = {
     "NIFTY IT": "^CNXIT",
     "NIFTY AUTO": "^CNXAUTO",
     "NIFTY PHARMA": "^CNXPHARMA"
+}
+
+SECTOR_MAP = {
+    "HDFCBANK": "Banking & Fin", "ICICIBANK": "Banking & Fin", "SBIN": "Banking & Fin",
+    "AXISBANK": "Banking & Fin", "KOTAKBANK": "Banking & Fin", "INDUSINDBK": "Banking & Fin",
+    "PNB": "Banking & Fin", "BANKBARODA": "Banking & Fin", "CANBK": "Banking & Fin",
+    "FEDERALBNK": "Banking & Fin", "IDFCFIRSTB": "Banking & Fin", "BAJFINANCE": "Banking & Fin",
+    "BAJAJFINSV": "Banking & Fin", "PFC": "Banking & Fin", "RECLTD": "Banking & Fin",
+    "TCS": "IT & Tech", "INFY": "IT & Tech", "WIPRO": "IT & Tech",
+    "HCLTECH": "IT & Tech", "TECHM": "IT & Tech", "LTIM": "IT & Tech",
+    "TATAMOTORS": "Auto", "M&M": "Auto", "MARUTI": "Auto",
+    "BAJAJ-AUTO": "Auto", "EICHERMOT": "Auto", "HEROMOTOCO": "Auto",
+    "SUNPHARMA": "Pharma & Health", "CIPLA": "Pharma & Health", "DRREDDY": "Pharma & Health",
+    "DIVISLAB": "Pharma & Health", "APOLLOHOSP": "Pharma & Health", "LUPIN": "Pharma & Health",
+    "TATASTEEL": "Metals", "HINDALCO": "Metals", "JSWSTEEL": "Metals", "VEDL": "Metals",
+    "RELIANCE": "Energy & Power", "NTPC": "Energy & Power", "POWERGRID": "Energy & Power",
+    "ONGC": "Energy & Power", "COALINDIA": "Energy & Power", "BPCL": "Energy & Power",
+    "IOC": "Energy & Power", "GAIL": "Energy & Power", "TATAPOWER": "Energy & Power",
+    "LT": "Cap Goods & Infra", "BEL": "Cap Goods & Infra", "HAL": "Cap Goods & Infra",
+    "BHEL": "Cap Goods & Infra", "SIEMENS": "Cap Goods & Infra", "ABB": "Cap Goods & Infra",
+    "CGPOWER": "Cap Goods & Infra", "ADANIPORTS": "Cap Goods & Infra", "ADANIENT": "Cap Goods & Infra"
 }
 
 FALLBACK_FNO = [
@@ -39,19 +60,19 @@ FALLBACK_FNO = [
 def get_nse_fno_universe():
     try:
         url = "https://nseindia.com"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            raw = resp.read().decode("utf-8", errors="ignore")
-        df = pd.read_csv(io.StringIO(raw))
-        df.columns = [c.strip() for c in df.columns]
-        sym_col = [c for c in df.columns if "SYMBOL" in c.upper()][0]
-        syms = df[sym_col].astype(str).str.strip().unique()
-        valid = [
-            f"{s}.NS" for s in syms
-            if s.isalpha() and s not in ("SYMBOL", "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50")
-        ]
-        if len(valid) >= 80:
-            return sorted(list(set(valid)))
+        resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=8)
+        if resp.status_code == 200:
+            df = pd.read_csv(io.StringIO(resp.text))
+            df.columns = [c.strip() for c in df.columns]
+            sym_col = [c for c in df.columns if "SYMBOL" in c.upper()][0]
+            syms = df[sym_col].astype(str).str.strip().unique()
+            valid = [
+                f"{s}.NS" for s in syms
+                if s not in ("SYMBOL", "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50")
+                and len(s) >= 2
+            ]
+            if len(valid) >= 80:
+                return sorted(list(set(valid)))
     except Exception:
         pass
     return FALLBACK_FNO
@@ -89,8 +110,9 @@ def fetch_index_context():
 
 
 @st.cache_data(ttl=300)
-def screen_fno_stocks(tickers, min_rvol, min_atr_pct):
-    results = []
+def scan_all_fno_stocks(tickers):
+    """Scans all F&O stocks once and returns full universe data for Bottom-Up Breadth + Gainers/Losers filtering."""
+    all_rows = []
     data_d = yf.download(tickers, period="20d", interval="1d", group_by="ticker", progress=False, threads=True)
     data_i = yf.download(tickers, period="5d", interval="5m", group_by="ticker", progress=False, threads=True)
 
@@ -142,67 +164,113 @@ def screen_fno_stocks(tickers, min_rvol, min_atr_pct):
             avg_vol = np.mean(past_vols) if past_vols else today_vol
             rvol = round(today_vol / avg_vol, 2) if avg_vol > 0 else 1.0
 
-            if rvol >= min_rvol and atr_pct >= min_atr_pct:
-                if ltp > pdh and ltp > vwap and ltp > orb_high:
-                    setup = "BULLISH: PDH + ORB + VWAP Breakout"
-                    sl_level = max(pdh, vwap) * 0.997
-                elif ltp < pdl and ltp < vwap and ltp < orb_low:
-                    setup = "BEARISH: PDL + ORB + VWAP Breakdown"
-                    sl_level = min(pdl, vwap) * 1.003
-                elif ltp > vwap and ltp > orb_high:
-                    setup = "BULLISH: 15m ORB + Above VWAP"
-                    sl_level = vwap * 0.997
-                elif ltp < vwap and ltp < orb_low:
-                    setup = "BEARISH: 15m ORB + Below VWAP"
-                    sl_level = vwap * 1.003
-                else:
-                    setup = "WATCHLIST: High RVOL Consolidation"
-                    sl_level = vwap * 0.996
+            sym = ticker.replace(".NS", "")
+            sector = SECTOR_MAP.get(sym, "Other F&O")
 
-                results.append({
-                    "Symbol": ticker.replace(".NS", ""),
-                    "Ticker": ticker,
-                    "LTP": round(ltp, 2),
-                    "Day Chg %": round(day_chg_pct, 2),
-                    "Gap %": round(gap_pct, 2),
-                    "RVOL": rvol,
-                    "ATR %": round(atr_pct, 2),
-                    "VWAP": round(vwap, 2),
-                    "PDH": round(pdh, 2),
-                    "PDL": round(pdl, 2),
-                    "15m ORB High": round(orb_high, 2),
-                    "15m ORB Low": round(orb_low, 2),
-                    "Suggested SL": round(sl_level, 2),
-                    "Setup": setup
-                })
+            if day_chg_pct >= 0:
+                if ltp > pdh and ltp > vwap and ltp > orb_high:
+                    setup = "A+ LONG: PDH + ORB + VWAP Breakout"
+                    sl_level = max(pdh, vwap) * 0.997
+                elif ltp > vwap and ltp > orb_high:
+                    setup = "LONG: 15m ORB + Above VWAP"
+                    sl_level = vwap * 0.997
+                elif ltp > vwap:
+                    setup = "WATCH LONG: Holding Above VWAP"
+                    sl_level = vwap * 0.996
+                else:
+                    setup = "WEAK BOUNCE: Green but Below VWAP"
+                    sl_level = pdl * 0.997
+            else:
+                if ltp < pdl and ltp < vwap and ltp < orb_low:
+                    setup = "A+ SHORT: PDL + ORB + VWAP Breakdown"
+                    sl_level = min(pdl, vwap) * 1.003
+                elif ltp < vwap and ltp < orb_low:
+                    setup = "SHORT: 15m ORB + Below VWAP"
+                    sl_level = vwap * 1.003
+                elif ltp < vwap:
+                    setup = "WATCH SHORT: Holding Below VWAP"
+                    sl_level = vwap * 1.004
+                else:
+                    setup = "FADE RISK: Red but Above VWAP"
+                    sl_level = pdh * 1.003
+
+            all_rows.append({
+                "Symbol": sym,
+                "Sector": sector,
+                "Ticker": ticker,
+                "LTP": round(ltp, 2),
+                "Day Chg %": round(day_chg_pct, 2),
+                "Gap %": round(gap_pct, 2),
+                "RVOL": rvol,
+                "ATR %": round(atr_pct, 2),
+                "VWAP": round(vwap, 2),
+                "PDH": round(pdh, 2),
+                "PDL": round(pdl, 2),
+                "15m ORB High": round(orb_high, 2),
+                "15m ORB Low": round(orb_low, 2),
+                "Suggested SL": round(sl_level, 2),
+                "Setup": setup
+            })
         except Exception:
             continue
 
-    df_res = pd.DataFrame(results)
-    if not df_res.empty:
-        df_res = df_res.sort_values(by="RVOL", ascending=False).reset_index(drop=True)
-    return df_res
+    return pd.DataFrame(all_rows)
+
+
+def compute_bottom_up_breadth(full_df):
+    """Builds Bottom-Up Sector & Market Breadth from individual stock price action."""
+    if full_df.empty:
+        return pd.DataFrame()
+    grouped = full_df.groupby("Sector").agg(
+        Stocks=("Symbol", "count"),
+        Advancing=("Day Chg %", lambda x: int((x > 0).sum())),
+        Declining=("Day Chg %", lambda x: int((x < 0).sum())),
+        Above_VWAP=("LTP", lambda x: int((x > full_df.loc[x.index, "VWAP"]).sum())),
+        Avg_Chg_Pct=("Day Chg %", "mean"),
+        Avg_RVOL=("RVOL", "mean")
+    ).reset_index()
+    grouped["Avg_Chg_Pct"] = grouped["Avg_Chg_Pct"].round(2)
+    grouped["Avg_RVOL"] = grouped["Avg_RVOL"].round(2)
+    grouped["Flow Signal"] = np.where(
+        (grouped["Avg_Chg_Pct"] > 0.5) & (grouped["Above_VWAP"] > grouped["Stocks"] / 2),
+        "ACCUMULATION (Long Sector)",
+        np.where(
+            (grouped["Avg_Chg_Pct"] < -0.5) & (grouped["Above_VWAP"] < grouped["Stocks"] / 2),
+            "DISTRIBUTION (Short Sector)",
+            "MIXED / ROTATION"
+        )
+    )
+    return grouped.sort_values(by="Avg_Chg_Pct", ascending=False).reset_index(drop=True)
 
 
 def fetch_stock_news(symbol, max_items=4):
+    """Bulletproof RSS fetcher using requests + safe URL encoding (fixes M&M InvalidURL errors)."""
     try:
         clean_sym = symbol.replace("&", "and")
-        query = urllib.parse.quote_plus(f"{clean_sym} NSE stock news India")
-        rss_url = f"https://google.com{query}&hl=en-IN&gl=IN&ceid=IN:en"
-        feed = feedparser.parse(rss_url)
+        params = urllib.parse.urlencode({
+            "q": f"{clean_sym} NSE stock news India",
+            "hl": "en-IN",
+            "gl": "IN",
+            "ceid": "IN:en"
+        })
+        rss_url = f"https://google.com?{params}"
+        resp = requests.get(rss_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+        feed = feedparser.parse(resp.content)
         headlines = [f"- {entry.title} ({entry.get('published', '')[:16]})" for entry in feed.entries[:max_items]]
         return "\n".join(headlines) if headlines else "- No major overnight RSS headlines found."
     except Exception:
         return "- News feed temporarily unavailable for this ticker."
 
 
-def run_gemini_analyst(api_key, index_df, candidates_df):
+def run_gemini_analyst(api_key, index_df, breadth_df, gainers_df, losers_df):
     client = genai.Client(api_key=api_key)
+    top_candidates = pd.concat([gainers_df.head(4), losers_df.head(4)], ignore_index=True)
+
     stock_blocks = []
-    for _, row in candidates_df.head(7).iterrows():
+    for _, row in top_candidates.iterrows():
         news = fetch_stock_news(row["Symbol"])
         block = (
-            f"STOCK: {row['Symbol']} | LTP: Rs {row['LTP']} | Day Chg: {row['Day Chg %']}% | "
+            f"STOCK: {row['Symbol']} ({row['Sector']}) | LTP: Rs {row['LTP']} | Day Chg: {row['Day Chg %']}% | "
             f"Gap: {row['Gap %']}% | RVOL: {row['RVOL']}x | ATR: {row['ATR %']}%\n"
             f"Levels -> PDH: Rs {row['PDH']}, PDL: Rs {row['PDL']}, VWAP: Rs {row['VWAP']}, "
             f"15m ORB: Rs {row['15m ORB Low']} - Rs {row['15m ORB High']}\n"
@@ -213,16 +281,17 @@ def run_gemini_analyst(api_key, index_df, candidates_df):
 
     prompt_lines = [
         "You are a senior proprietary intraday equity analyst at an Indian NSE trading desk.",
-        "Analyze the current index context and the pre-screened high-RVOL F&O stocks below.",
-        "INDEX CONTEXT:",
+        "Analyze BOTH the Top-Down Index context and Bottom-Up Sector Breadth alongside the top Gainers and Losers below.",
+        "1. TOP-DOWN INDEX CONTEXT:",
         index_df.to_string(index=False),
-        "FILTERED CANDIDATES & NEWS:",
+        "2. BOTTOM-UP SECTOR BREADTH:",
+        breadth_df.to_string(index=False),
+        "3. TOP FILTERED GAINERS & LOSERS WITH NEWS:",
         "".join(stock_blocks),
         "TASK:",
-        "1. Grade the catalyst for each stock (A+ High-Impact Catalyst vs. Technical-Only Flow vs. Noise).",
-        "2. Rank the TOP 3 Stocks in Play for intraday trading right now based on Index Alignment + RVOL + VWAP/PDH/PDL confluence.",
-        "3. For each of the Top 3, provide: Direction (Long/Short), Ideal Entry Zone (5m pullback to VWAP/PDH), Structural Stop-Loss, Target 1 (1:1.5 R:R), and Key Invalidation Warning.",
-        "Keep your response crisp, structured, and actionable."
+        "1. Identify whether today is a Trend Day, Sector Rotation Day, or Range Day based on Top-Down vs. Bottom-Up alignment.",
+        "2. Grade the news catalyst for each candidate (A+ Catalyst vs. Technical Flow vs. Noise).",
+        "3. Pick the TOP 2 LONG setups (from Gainers) and TOP 2 SHORT setups (from Losers) with exact Entry Zone, Structural Stop-Loss, Target 1 (1:1.5 R:R), and Invalidation Warning."
     ]
     prompt = "\n\n".join(prompt_lines)
     response = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
@@ -258,9 +327,12 @@ def plot_intraday_chart(ticker, pdh, pdl, orb_h, orb_l):
     return fig
 
 
+# ---------------------------------------------------------
+# DASHBOARD UI
+# ---------------------------------------------------------
 fno_list = get_nse_fno_universe()
 st.title("📊 NSE AI Intraday Catalyst & Confluence Screener")
-st.caption(f"Scanning {len(fno_list)} NSE F&O Stocks | Last Refreshed: {datetime.now().strftime('%d %b %Y, %I:%M %p IST')}")
+st.caption(f"Scanning {len(fno_list)} NSE F&O Stocks | Top-Down + Bottom-Up Breadth | Last Refreshed: {datetime.now().strftime('%d %b %Y, %I:%M %p IST')}")
 
 with st.sidebar:
     st.header("⚙️ Desk Parameters")
@@ -277,7 +349,8 @@ with st.sidebar:
     if st.button("🔄 Refresh Market Scan", use_container_width=True):
         st.cache_data.clear()
 
-st.subheader("1. Benchmark & Sector Index Context (Top-Down Filter)")
+# 1. TOP-DOWN INDEX CONTEXT
+st.subheader("1. Top-Down Filter: Benchmark & Sector Indices")
 index_df = fetch_index_context()
 if not index_df.empty:
     cols = st.columns(len(index_df))
@@ -292,38 +365,89 @@ if not index_df.empty:
 
 st.divider()
 
-st.subheader("2. High-Probability F&O Stocks in Play")
-with st.spinner(f"Batch scanning {len(fno_list)} NSE F&O stocks for RVOL, ATR, VWAP & 15m ORB..."):
-    screened_df = screen_fno_stocks(fno_list, min_rvol=min_rvol, min_atr_pct=min_atr)
+# Scan Full Universe Once
+with st.spinner(f"Scanning {len(fno_list)} NSE F&O stocks for Bottom-Up Breadth, RVOL, ATR, VWAP & 15m ORB..."):
+    full_df = scan_all_fno_stocks(fno_list)
 
-if screened_df.empty:
-    st.warning("No stocks currently meet your strict RVOL & ATR thresholds. Lower the sidebar filters slightly to inspect borderline setups.")
+if full_df.empty:
+    st.warning("Market data temporarily unavailable. Click Refresh Market Scan in the sidebar.")
 else:
-    risk_per_share = (screened_df["LTP"] - screened_df["Suggested SL"]).abs().replace(0, np.nan)
-    screened_df["MIS Qty (1% Risk)"] = (max_risk_rs / risk_per_share).fillna(0).astype(int)
-    screened_df["Est. MIS Margin (5x)"] = ((screened_df["MIS Qty (1% Risk)"] * screened_df["LTP"]) / 5).round(0).astype(int)
-    display_cols = [
-        "Symbol", "LTP", "Day Chg %", "Gap %", "RVOL", "ATR %",
-        "VWAP", "PDH", "PDL", "Suggested SL", "MIS Qty (1% Risk)", "Est. MIS Margin (5x)", "Setup"
-    ]
-    st.dataframe(screened_df[display_cols], use_container_width=True, hide_index=True)
+    # 2. BOTTOM-UP (TOP-UP) BREADTH & SECTOR ACCUMULATION
+    st.subheader("2. Bottom-Up Filter ('Top-Up'): F&O Market Breadth & Sector Flow")
+    adv_count = int((full_df["Day Chg %"] > 0).sum())
+    dec_count = int((full_df["Day Chg %"] < 0).sum())
+    above_vwap_count = int((full_df["LTP"] > full_df["VWAP"]).sum())
+    high_rvol_count = int((full_df["RVOL"] >= min_rvol).sum())
+
+    b1, b2, b3, b4 = st.columns(4)
+    b1.metric("F&O Advance / Decline", f"{adv_count} Adv / {dec_count} Dec", f"Ratio: {round(adv_count / max(dec_count, 1), 2)}")
+    b2.metric("Stocks Above VWAP", f"{above_vwap_count} / {len(full_df)}", f"{round((above_vwap_count / len(full_df)) * 100, 1)}% Bullish Control")
+    b3.metric(f"High RVOL Stocks (≥{min_rvol}x)", f"{high_rvol_count}", "Institutional Activity")
+    b4.metric("Strongest Bottom-Up Sector", compute_bottom_up_breadth(full_df).iloc[0]["Sector"], f"{compute_bottom_up_breadth(full_df).iloc[0]['Avg_Chg_Pct']}% Avg")
+
+    with st.expander("View Bottom-Up Sector Accumulation / Distribution Breakdown", expanded=True):
+        breadth_df = compute_bottom_up_breadth(full_df)
+        st.dataframe(breadth_df, use_container_width=True, hide_index=True)
 
     st.divider()
-    st.subheader("3. 🤖 AI Catalyst & Confluence Analyst")
-    if st.button("Run AI Catalyst & Trade Plan Analysis", type="primary"):
-        if not api_key:
-            st.error("Please add your free Gemini API key in Streamlit Secrets or the sidebar.")
-        else:
-            with st.spinner("Reading live news RSS feeds & grading setups with Gemini..."):
-                ai_report = run_gemini_analyst(api_key, index_df, screened_df)
-                st.markdown(ai_report)
 
-    st.divider()
-    st.subheader("4. 🕯️ 5-Minute Execution Chart Inspector")
-    selected_sym = st.selectbox("Select Stock to Inspect Levels", screened_df["Symbol"].tolist())
-    sel_row = screened_df[screened_df["Symbol"] == selected_sym].iloc[0]
-    fig = plot_intraday_chart(
-        sel_row["Ticker"], sel_row["PDH"], sel_row["PDL"],
-        sel_row["15m ORB High"], sel_row["15m ORB Low"]
-    )
-    st.plotly_chart(fig, use_container_width=True)
+    # 3. SEPARATE TOP GAINERS & TOP LOSERS TABLES
+    st.subheader("3. Filtered High-RVOL Gainers (Longs) vs. Losers (Shorts)")
+    filtered_df = full_df[(full_df["RVOL"] >= min_rvol) & (full_df["ATR %"] >= min_atr)].copy()
+
+    if filtered_df.empty:
+        st.warning("No stocks currently meet your strict RVOL & ATR thresholds. Lower the sidebar sliders slightly.")
+        gainers_df = pd.DataFrame()
+        losers_df = pd.DataFrame()
+    else:
+        risk_per_share = (filtered_df["LTP"] - filtered_df["Suggested SL"]).abs().replace(0, np.nan)
+        filtered_df["MIS Qty"] = (max_risk_rs / risk_per_share).fillna(0).astype(int)
+        filtered_df["MIS Margin (5x)"] = ((filtered_df["MIS Qty"] * filtered_df["LTP"]) / 5).round(0).astype(int)
+
+        display_cols = [
+            "Symbol", "Sector", "LTP", "Day Chg %", "Gap %", "RVOL", "ATR %",
+            "VWAP", "PDH", "PDL", "Suggested SL", "MIS Qty", "MIS Margin (5x)", "Setup"
+        ]
+
+        gainers_df = filtered_df[filtered_df["Day Chg %"] >= 0].sort_values(by=["RVOL", "Day Chg %"], ascending=[False, False]).reset_index(drop=True)
+        losers_df = filtered_df[filtered_df["Day Chg %"] < 0].sort_values(by=["RVOL", "Day Chg %"], ascending=[False, True]).reset_index(drop=True)
+
+        tab_long, tab_short = st.tabs([
+            f"🟢 Top Gainers / Long Setups ({len(gainers_df)})",
+            f"🔴 Top Losers / Short Setups ({len(losers_df)})"
+        ])
+
+        with tab_long:
+            if gainers_df.empty:
+                st.info("No bullish high-RVOL gainers match current filters.")
+            else:
+                st.dataframe(gainers_df[display_cols], use_container_width=True, hide_index=True)
+
+        with tab_short:
+            if losers_df.empty:
+                st.info("No bearish high-RVOL losers match current filters.")
+            else:
+                st.dataframe(losers_df[display_cols], use_container_width=True, hide_index=True)
+
+        # 4. AI CATALYST & CONFLUENCE ANALYST
+        st.divider()
+        st.subheader("4. 🤖 AI Catalyst & Dual-Direction Trade Plan")
+        if st.button("Run AI Catalyst & Trade Plan Analysis", type="primary"):
+            if not api_key:
+                st.error("Please add your free Gemini API key in Streamlit Secrets or the sidebar.")
+            else:
+                with st.spinner("Analyzing Top-Down + Bottom-Up flow & live news headlines with Gemini..."):
+                    ai_report = run_gemini_analyst(api_key, index_df, breadth_df, gainers_df, losers_df)
+                    st.markdown(ai_report)
+
+        # 5. INTERACTIVE 5-MIN CHART INSPECTOR
+        st.divider()
+        st.subheader("5. 🕯️ 5-Minute Execution Chart Inspector")
+        all_filtered_syms = pd.concat([gainers_df, losers_df], ignore_index=True)["Symbol"].tolist()
+        selected_sym = st.selectbox("Select Stock from Gainers or Losers to Inspect", all_filtered_syms)
+        sel_row = filtered_df[filtered_df["Symbol"] == selected_sym].iloc[0]
+        fig = plot_intraday_chart(
+            sel_row["Ticker"], sel_row["PDH"], sel_row["PDL"],
+            sel_row["15m ORB High"], sel_row["15m ORB Low"]
+        )
+        st.plotly_chart(fig, use_container_width=True)
