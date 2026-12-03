@@ -296,17 +296,29 @@ def run_gemini_analyst(api_key, index_df, breadth_df, gainers_df, losers_df):
     ]
     prompt = "\n\n".join(prompt_lines)
 
-    last_err = ""
-    for model_name in ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"]:
+        last_err = ""
+    for api_ver in ["v1beta", "v1"]:
         try:
-            response = client.models.generate_content(model=model_name, contents=prompt)
-            return response.text
+            ver_client = genai.Client(api_key=clean_key, http_options={"api_version": api_ver})
+            # Auto-discover active Flash models enabled for this API key
+            available = [
+                m.name.replace("models/", "")
+                for m in ver_client.models.list()
+                if "flash" in m.name.lower() and "image" not in m.name.lower() and "audio" not in m.name.lower()
+            ]
+            candidates_models = available if available else ["gemini-2.5-flash", "gemini-2.0-flash"]
+            for model_name in candidates_models[:3]:
+                try:
+                    response = ver_client.models.generate_content(model=model_name, contents=prompt)
+                    return response.text
+                except Exception as e:
+                    last_err = str(e)
+                    continue
         except Exception as e:
             last_err = str(e)
             continue
 
-    return f"⚠️ **Gemini API Notice:** Could not generate report (`{last_err}`). Please verify that your active key from Google AI Studio is saved in Streamlit **Manage app → Settings → Secrets**."
-
+    return f"⚠️ **Gemini API Notice:** Could not generate report (`{last_err}`)."
 
 def plot_intraday_chart(ticker, pdh, pdl, orb_h, orb_l):
     df = yf.download(ticker, period="2d", interval="5m", progress=False)
