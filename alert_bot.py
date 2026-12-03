@@ -1,4 +1,5 @@
 import os
+import re
 import requests
 import yfinance as yf
 import pandas as pd
@@ -8,13 +9,10 @@ from datetime import datetime
 import pytz
 
 IST = pytz.timezone("Asia/Kolkata")
-raw_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip().strip('"').strip("'")
-if "/bot" in raw_token:
-    raw_token = raw_token.split("/bot", 1)[1]
-if "/" in raw_token:
-    raw_token = raw_token.split("/", 1)[0]
-BOT_TOKEN = raw_token
-CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip().strip('"').strip("'")
+raw_token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+match = re.search(r"\d{6,15}:[A-Za-z0-9_-]{25,}", raw_token)
+BOT_TOKEN = match.group(0) if match else ""
+CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
 FALLBACK_FNO = [
 "RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "ICICIBANK.NS", "INFY.NS",
