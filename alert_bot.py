@@ -1,27 +1,30 @@
 import os
 import re
+import io
+import pytz
 import requests
 import yfinance as yf
 import pandas as pd
 import numpy as np
-import io
 from datetime import datetime
-import pytz
 
 IST = pytz.timezone("Asia/Kolkata")
+
 raw_token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 match = re.search(r"\d{6,15}:[A-Za-z0-9_-]{25,}", raw_token)
 BOT_TOKEN = match.group(0) if match else ""
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+BASE_TG_URL = "https://" + "api.telegram.org/bot" + BOT_TOKEN
 
 FALLBACK_FNO = [
-"RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "ICICIBANK.NS", "INFY.NS",
+    "RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "ICICIBANK.NS", "INFY.NS",
     "SBIN.NS", "BHARTIARTL.NS", "AXISBANK.NS", "KOTAKBANK.NS", "LT.NS",
-    "TATAMOTORS.NS", "M&M.NS", "MARUTI.NS", "SUNPHARMA.NS", "CIPLA.NS",
-    "NTPC.NS", "POWERGRID.NS", "TATASTEEL.NS", "HINDALCO.NS", "JSWSTEEL.NS",
+    "M&M.NS", "MARUTI.NS", "SUNPHARMA.NS", "CIPLA.NS", "NTPC.NS",
+    "POWERGRID.NS", "TATASTEEL.NS", "HINDALCO.NS", "JSWSTEEL.NS",
     "BAJFINANCE.NS", "BAJAJFINSV.NS", "ADANIENT.NS", "ADANIPORTS.NS",
     "INDUSINDBK.NS", "BEL.NS", "HAL.NS", "TRENT.NS", "DLF.NS", "ETERNAL.NS"
 ]
+
 
 def resolve_chat_id():
     if CHAT_ID:
@@ -29,9 +32,8 @@ def resolve_chat_id():
     if not BOT_TOKEN:
         return ""
     try:
-        # Clear any old webhook first, then fetch the latest message you sent to the bot
-        requests.get(f"https://telegram.org{BOT_TOKEN}/deleteWebhook", timeout=8)
-        resp = requests.get(f"https://telegram.org{BOT_TOKEN}/getUpdates", timeout=8).json()
+        requests.get(f"{BASE_TG_URL}/deleteWebhook", timeout=8)
+        resp = requests.get(f"{BASE_TG_URL}/getUpdates", timeout=8).json()
         for item in reversed(resp.get("result", [])):
             chat = item.get("message", {}).get("chat", {})
             if "id" in chat:
@@ -42,29 +44,39 @@ def resolve_chat_id():
         print(f"Chat ID lookup error: {e}")
     return ""
 
+
 def send_telegram(msg, target_chat_id):
     if not BOT_TOKEN or not target_chat_id:
         print("Missing BOT_TOKEN or CHAT_ID. Send 'hi' to your bot in Telegram and re-run.")
         return
-    url = f"https://telegram.org{BOT_TOKEN}/sendMessage"
-    r = requests.post(url, json={"chat_id": target_chat_id, "text": msg, "parse_mode": "Markdown"}, timeout=10)
+    r = requests.post(
+        f"{BASE_TG_URL}/sendMessage",
+        json={"chat_id": target_chat_id, "text": msg, "parse_mode": "Markdown"},
+        timeout=10
+    )
     print("Telegram API status:", r.status_code, r.text)
+
 
 def get_fno_tickers():
     try:
-        url = "https://nseindia.com"
+        url = "https://" + "nseindia.com"
         resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=8)
         if resp.status_code == 200:
             df = pd.read_csv(io.StringIO(resp.text))
             df.columns = [c.strip() for c in df.columns]
             sym_col = [c for c in df.columns if "SYMBOL" in c.upper()][0]
             syms = df[sym_col].astype(str).str.strip().unique()
-            valid = [f"{s}.NS" for s in syms if s not in ("SYMBOL", "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50") and len(s) >= 2]
+            valid = [
+                f"{s}.NS" for s in syms
+                if s not in ("SYMBOL", "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "TATAMOTORS")
+                and len(s) >= 2
+            ]
             if len(valid) >= 80:
                 return sorted(list(set(valid)))
     except Exception:
         pass
     return FALLBACK_FNO
+
 
 def run_alert_scan(capital=100000, risk_pct=1.0):
     target_chat_id = resolve_chat_id()
@@ -126,22 +138,35 @@ def run_alert_scan(capital=100000, risk_pct=1.0):
                     sl = round(max(pdh, vwap) * 0.997, 2)
                     t1 = round(ltp + (ltp - sl) * 1.5, 2)
                     qty = int(max_risk / max(ltp - sl, 0.5))
-                    alerts.append(f"🟢 *BUY / LONG: {sym}*\nLTP: ₹{ltp:.2f} (+{day_chg_pct:.2f}%) | RVOL: {rvol}x\nSL: ₹{sl} | T1: ₹{t1} | MIS Qty: {qty}")
+                    alerts.append(
+                        f"🟢 *BUY / LONG: {sym}*\n"
+                        f"LTP: ₹{ltp:.2f} (+{day_chg_pct:.2f}%) | RVOL: {rvol}x\n"
+                        f"SL: ₹{sl} | T1: ₹{t1} | MIS Qty: {qty}"
+                    )
                 elif ltp < pdl and ltp < vwap and ltp < orb_low:
                     sl = round(min(pdl, vwap) * 1.003, 2)
                     t1 = round(ltp - (sl - ltp) * 1.5, 2)
                     qty = int(max_risk / max(sl - ltp, 0.5))
-                    alerts.append(f"🔴 *SELL / SHORT: {sym}*\nLTP: ₹{ltp:.2f} ({day_chg_pct:.2f}%) | RVOL: {rvol}x\nSL: ₹{sl} | T1: ₹{t1} | MIS Qty: {qty}")
+                    alerts.append(
+                        f"🔴 *SELL / SHORT: {sym}*\n"
+                        f"LTP: ₹{ltp:.2f} ({day_chg_pct:.2f}%) | RVOL: {rvol}x\n"
+                        f"SL: ₹{sl} | T1: ₹{t1} | MIS Qty: {qty}"
+                    )
         except Exception:
             continue
 
+    dashboard_link = "https://" + "nse-ai-screener-sachin.streamlit.app"
     if alerts:
         header = f"📊 *NSE A+ Intraday Alert ({now_ist.strftime('%I:%M %p IST')})*\n\n"
         body = "\n\n".join(alerts[:6])
-        footer = "\n\n🔗 [Open Live Dashboard](https://streamlit.app)"
+        footer = f"\n\n🔗 [Open Live Dashboard]({dashboard_link})"
         send_telegram(header + body + footer, target_chat_id)
     else:
-        send_telegram(f"✅ *NSE Alert Bot Connected!* ({now_ist.strftime('%I:%M %p IST')}) — No new A+ ORB+VWAP setups right now.", target_chat_id)
+        send_telegram(
+            f"✅ *NSE Alert Bot Connected!* ({now_ist.strftime('%I:%M %p IST')}) — No new A+ ORB+VWAP setups right now.",
+            target_chat_id
+        )
+
 
 if __name__ == "__main__":
     run_alert_scan()
