@@ -20,7 +20,7 @@ def get_ist_now():
     return datetime.now(IST)
 
 def is_nse_market_open(now_ist):
-    if now_ist.weekday() >= 5:  # Saturday=5, Sunday=6
+    if now_ist.weekday() >= 5:
         return False
     current_t = now_ist.time()
     return time(9, 15) <= current_t <= time(15, 30)
@@ -123,7 +123,6 @@ def fetch_index_context():
 
 
 def detect_invalidation_status(today_df, ltp, vwap, pdh, pdl, orb_high, orb_low, day_chg_pct, atr_pct):
-    """Detects failed breakouts/breakdowns, VWAP loss, and ATR exhaustion."""
     day_high = float(today_df["High"].max())
     day_low = float(today_df["Low"].min())
     day_range_pct = ((day_high - day_low) / max(day_low, 1)) * 100
@@ -368,68 +367,150 @@ def run_gemini_analyst(api_key, index_df, breadth_df, gainers_df, losers_df):
     return f"⚠️ **Gemini API Notice:** Could not generate report (`{last_err}`)."
 
 
-def plot_intraday_chart(ticker, pdh, pdl, orb_h, orb_l, day_chg_pct, inv_status):
+def plot_intraday_chart(ticker, pdh, pdl, orb_h, orb_l, day_chg_pct, inv_status, suggested_sl):
     df = yf.download(ticker, period="2d", interval="5m", progress=False)
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
+
     latest_date = df.index[-1].date()
     today_df = df[df.index.date == latest_date].copy()
     tp = (today_df["High"] + today_df["Low"] + today_df["Close"]) / 3
     today_df["VWAP"] = (tp * today_df["Volume"]).cumsum() / today_df["Volume"].cumsum()
+    today_df["EMA9"] = today_df["Close"].ewm(span=9, adjust=False).mean()
+
+    ltp = float(today_df["Close"].iloc[-1])
     latest_vwap = float(today_df["VWAP"].iloc[-1])
-    chart_min = float(today_df["Low"].min()) * 0.998
-    chart_max = float(today_df["High"].max()) * 1.002
+    is_long = day_chg_pct >= 0
+
+    if is_long:
+        direction = "BUY / LONG"
+        entry_price = round(max(ltp, latest_vwap, orb_h) if ltp < orb_h else ltp, 2)
+        sl_price = round(min(suggested_sl, entry_price * 0.995), 2)
+        risk = max(entry_price - sl_price, entry_price * 0.003)
+        target_1 = round(entry_price + (risk * 1.5), 2)
+        target_2 = round(entry_price + (risk * 2.5), 2)
+    else:
+        direction = "SELL / SHORT"
+        entry_price = round(min(ltp, latest_vwap, orb_l) if ltp > orb_l else ltp, 2)
+        sl_price = round(max(suggested_sl, entry_price * 1.005), 2)
+        risk = max(sl_price - entry_price, entry_price * 0.003)
+        target_1 = round(entry_price - (risk * 1.5), 2)
+        target_2 = round(entry_price - (risk * 2.5), 2)
+
+    all_levels = [float(today_df["Low"].min()), float(today_df["High"].max()), sl_price, target_1]
+    chart_min = min(all_levels) * 0.9985
+    chart_max = max(all_levels) * 1.0015
 
     fig = go.Figure()
+
     fig.add_trace(go.Candlestick(
         x=today_df.index, open=today_df["Open"], high=today_df["High"],
-        low=today_df["Low"], close=today_df["Close"], name="5m Price"
-    ))
-    fig.add_trace(go.Scatter(
-        x=today_df.index, y=today_df["VWAP"], mode="lines",
-        line=dict(color="orange", width=2), name="VWAP"
+        low=today_df["Low"], close=today_df["Close"], name="5m Candles"
     ))
 
-    # Visual Invalidation Zone Shading (Red shaded danger zone below VWAP for Longs, above VWAP for Shorts)
-    if day_chg_pct >= 0:
+    fig.add_trace(go.Scatter(
+        x=today_df.index, y=today_df["VWAP"], mode="lines",
+        line=dict(color="orange", width=2.2), name="VWAP"
+    ))
+    fig.add_trace(go.Scatter(
+        x=today_df.index, y=today_df["EMA9"], mode="lines",
+        line=dict(color="#38bdf8", width=1.2, dash="dot"), name="9 EMA"
+    ))
+
+    post_orb = today_df.iloc[3:].copy()
+    if not post_orb.empty:
+        if is_long:
+            buy_signals = post_orb[
+                (post_orb["Close"] > post_orb["Open"]) &
+                (post_orb["Close"] > post_orb["VWAP"]) &
+                (post_orb["Close"] > orb_h) &
+                (post_orb["Close"].shift(1) <= orb_h * 1.002)
+            ]
+            if buy_signals.empty:
+                buy_signals = post_orb[
+                    (post_orb["Close"] > post_orb["Open"]) &
+                    (post_orb["Low"] <= post_orb["VWAP"] * 1.002) &
+                    (post_orb["Close"] > post_orb["VWAP"])
+                ].head(2)
+            if not buy_signals.empty:
+                fig.add_trace(go.Scatter(
+                    x=buy_signals.index,
+                    y=buy_signals["Low"] * 0.9985,
+                    mode="markers+text",
+                    marker=dict(color="#00ff88", size=14, symbol="triangle-up", line=dict(width=1, color="black")),
+                    text=["BUY" for _ in range(len(buy_signals))],
+                    textposition="bottom center",
+                    textfont=dict(color="#00ff88", size=11, family="Arial Black"),
+                    name="BUY Signal"
+                ))
+        else:
+            sell_signals = post_orb[
+                (post_orb["Close"] < post_orb["Open"]) &
+                (post_orb["Close"] < post_orb["VWAP"]) &
+                (post_orb["Close"] < orb_l) &
+                (post_orb["Close"].shift(1) >= orb_l * 0.998)
+            ]
+            if sell_signals.empty:
+                sell_signals = post_orb[
+                    (post_orb["Close"] < post_orb["Open"]) &
+                    (post_orb["High"] >= post_orb["VWAP"] * 0.998) &
+                    (post_orb["Close"] < post_orb["VWAP"])
+                ].head(2)
+            if not sell_signals.empty:
+                fig.add_trace(go.Scatter(
+                    x=sell_signals.index,
+                    y=sell_signals["High"] * 1.0015,
+                    mode="markers+text",
+                    marker=dict(color="#ff4d4d", size=14, symbol="triangle-down", line=dict(width=1, color="black")),
+                    text=["SELL" for _ in range(len(sell_signals))],
+                    textposition="top center",
+                    textfont=dict(color="#ff4d4d", size=11, family="Arial Black"),
+                    name="SELL Signal"
+                ))
+
+    if is_long:
         fig.add_hrect(
             y0=chart_min, y1=latest_vwap,
-            fillcolor="rgba(255, 50, 50, 0.12)", line_width=0,
-            annotation_text="LONG INVALIDATION ZONE (Below VWAP)",
-            annotation_position="bottom right"
+            fillcolor="rgba(255, 50, 50, 0.10)", line_width=0,
+            annotation_text="INVALIDATION ZONE (< VWAP)", annotation_position="bottom right"
         )
-        # Highlight any 5m candles that closed below VWAP as red warning markers
-        trap_bars = today_df[today_df["Close"] < today_df["VWAP"]]
-        if not trap_bars.empty:
-            fig.add_trace(go.Scatter(
-                x=trap_bars.index, y=trap_bars["Low"] * 0.999,
-                mode="markers", marker=dict(color="red", size=9, symbol="triangle-down"),
-                name="Invalidation Candle (< VWAP)"
-            ))
     else:
         fig.add_hrect(
             y0=latest_vwap, y1=chart_max,
-            fillcolor="rgba(255, 50, 50, 0.12)", line_width=0,
-            annotation_text="SHORT INVALIDATION ZONE (Above VWAP)",
-            annotation_position="top right"
+            fillcolor="rgba(255, 50, 50, 0.10)", line_width=0,
+            annotation_text="INVALIDATION ZONE (> VWAP)", annotation_position="top right"
         )
-        trap_bars = today_df[today_df["Close"] > today_df["VWAP"]]
-        if not trap_bars.empty:
-            fig.add_trace(go.Scatter(
-                x=trap_bars.index, y=trap_bars["High"] * 1.001,
-                mode="markers", marker=dict(color="red", size=9, symbol="triangle-up"),
-                name="Invalidation Candle (> VWAP)"
-            ))
 
-    fig.add_hline(y=pdh, line_dash="dash", line_color="green", annotation_text="PDH")
-    fig.add_hline(y=pdl, line_dash="dash", line_color="red", annotation_text="PDL")
-    fig.add_hline(y=orb_h, line_dash="dot", line_color="cyan", annotation_text="15m ORB High")
-    fig.add_hline(y=orb_l, line_dash="dot", line_color="magenta", annotation_text="15m ORB Low")
+    entry_label = f"BUY ENTRY: ₹{entry_price}" if is_long else f"SELL ENTRY: ₹{entry_price}"
+    entry_color = "#00ff88" if is_long else "#ff4d4d"
+
+    fig.add_hline(y=entry_price, line_dash="solid", line_color=entry_color, line_width=2,
+                  annotation_text=entry_label, annotation_position="top left")
+    fig.add_hline(y=sl_price, line_dash="dash", line_color="#ff3333", line_width=1.8,
+                  annotation_text=f"STOP LOSS: ₹{sl_price}", annotation_position="bottom left")
+    fig.add_hline(y=target_1, line_dash="dot", line_color="#00e5ff", line_width=1.8,
+                  annotation_text=f"TARGET 1 (1:1.5): ₹{target_1}", annotation_position="top right")
+    fig.add_hline(y=target_2, line_dash="dot", line_color="#ffd700", line_width=1.5,
+                  annotation_text=f"TARGET 2 (1:2.5): ₹{target_2}", annotation_position="bottom right")
+    fig.add_hline(y=pdh, line_dash="dashdot", line_color="rgba(144,238,144,0.5)", annotation_text=f"PDH: ₹{pdh}")
+    fig.add_hline(y=pdl, line_dash="dashdot", line_color="rgba(255,160,122,0.5)", annotation_text=f"PDL: ₹{pdl}")
+
     fig.update_layout(
-        title=f"{ticker.replace('.NS', '')} — 5m Execution Chart | Status: {inv_status}",
-        xaxis_rangeslider_visible=False, height=490, template="plotly_dark"
+        title=f"{ticker.replace('.NS', '')} — {direction} Execution Map | {inv_status}",
+        xaxis_rangeslider_visible=False,
+        yaxis_range=[chart_min, chart_max],
+        height=540,
+        template="plotly_dark",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
     )
-    return fig
+    trade_levels = {
+        "Direction": direction,
+        "Entry": entry_price,
+        "Stop Loss": sl_price,
+        "Target 1": target_1,
+        "Target 2": target_2
+    }
+    return fig, trade_levels
 
 
 # ---------------------------------------------------------
@@ -449,7 +530,6 @@ with st.sidebar:
     if auto_refresh:
         if market_open:
             st.success("Live Auto-Refresh Active (Every 5 mins)")
-            # Automatically triggers a clean reload every 300 seconds during NSE market hours
             components.html(
                 "<script>setTimeout(function(){ window.parent.location.reload(); }, 300000);</script>",
                 height=0
@@ -571,21 +651,31 @@ else:
                     ai_report = run_gemini_analyst(api_key, index_df, breadth_df, gainers_df, losers_df)
                     st.markdown(ai_report)
 
-        # 5. INTERACTIVE 5-MIN CHART INSPECTOR WITH VISUAL INVALIDATION ZONES
+        # 5. INTERACTIVE 5-MIN CHART INSPECTOR WITH BUY/SELL SIGNALS & LEVELS
         st.divider()
-        st.subheader("5. 🕯️ 5-Minute Execution Chart Inspector (with Invalidation Zones)")
+        st.subheader("5. 🕯️ 5-Minute Execution Chart (with BUY/SELL Signals & Levels)")
         all_filtered_syms = pd.concat([gainers_df, losers_df], ignore_index=True)["Symbol"].tolist()
         selected_sym = st.selectbox("Select Stock from Gainers or Losers to Inspect", all_filtered_syms)
         sel_row = filtered_df[filtered_df["Symbol"] == selected_sym].iloc[0]
 
-        if sel_row["Is_Invalidated"]:
-            st.error(f"**Alert on {selected_sym}:** {sel_row['Invalidation Status']} — Avoid chasing until price reclaims structure.")
-        else:
-            st.success(f"**Status on {selected_sym}:** {sel_row['Invalidation Status']}")
-
-        fig = plot_intraday_chart(
+        fig, levels = plot_intraday_chart(
             sel_row["Ticker"], sel_row["PDH"], sel_row["PDL"],
             sel_row["15m ORB High"], sel_row["15m ORB Low"],
-            sel_row["Day Chg %"], sel_row["Invalidation Status"]
+            sel_row["Day Chg %"], sel_row["Invalidation Status"],
+            sel_row["Suggested SL"]
         )
+
+        m1, m2, m3, m4, m5, m6 = st.columns(6)
+        m1.metric("Signal", levels["Direction"])
+        m2.metric("Entry Zone", f"₹{levels['Entry']}")
+        m3.metric("Stop Loss", f"₹{levels['Stop Loss']}")
+        m4.metric("Target 1 (1:1.5)", f"₹{levels['Target 1']}")
+        m5.metric("Target 2 (1:2.5)", f"₹{levels['Target 2']}")
+        m6.metric("MIS Qty (1% Risk)", f"{sel_row['MIS Qty']} sh")
+
+        if sel_row["Is_Invalidated"]:
+            st.error(f"**Invalidation Alert on {selected_sym}:** {sel_row['Invalidation Status']} — Wait for price to reclaim structure before executing.")
+        else:
+            st.success(f"**Structure Validated on {selected_sym}:** {sel_row['Invalidation Status']}")
+
         st.plotly_chart(fig, width="stretch")
