@@ -1256,8 +1256,8 @@ with u_tab1:
                     )
 
                     clean_k = api_key.strip().strip('"').strip("'")
-                    res_text = "⚠️ AI service temporarily busy."
-                    for ver in ["v1beta", "v1"]:
+                    vc = genai.Client(api_key=clean_k)
+                    res_text = vc.models.generate_content(model="gemini-3.5-flash-lite", contents=any_prompt).text
                         try:
                             vc = genai.Client(api_key=clean_k, http_options={"api_version": ver})
                             avail = [m.name.replace("models/", "") for m in vc.models.list() if "flash" in m.name.lower() and "image" not in m.name.lower() and "audio" not in m.name.lower()]
@@ -1305,8 +1305,8 @@ with u_tab2:
                 )
 
                 clean_k = api_key.strip().strip('"').strip("'")
-                radar_out = "⚠️ AI service temporarily busy."
-                for ver in ["v1beta", "v1"]:
+                vc = genai.Client(api_key=clean_k)
+                res_text = vc.models.generate_content(model="gemini-3.5-flash-lite", contents=any_prompt).text
                     try:
                         vc = genai.Client(api_key=clean_k, http_options={"api_version": ver})
                         avail = [m.name.replace("models/", "") for m in vc.models.list() if "flash" in m.name.lower() and "image" not in m.name.lower() and "audio" not in m.name.lower()]
