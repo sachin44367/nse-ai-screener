@@ -1319,3 +1319,136 @@ else:
         ),
         width="stretch"
     )
+st.divider()
+st.subheader("🔎 Universal Any-Stock Institutional AI Audit & Multibagger Radar")
+
+u_tab1, u_tab2 = st.tabs([
+    "🎯 Audit Any NSE Stock (All Horizons)",
+    "🏆 Institutional 'Strong Buy' & Multibagger Radar"
+])
+
+with u_tab1:
+    ua1, ua2, ua3 = st.columns([1.5, 1.5, 1.2])
+    any_sym = ua1.text_input("Enter Any NSE Symbol (e.g., IRFC, KPITTECH, SUZLON, TATAPOWER)", value="BEL").strip().upper().replace(".NS", "")
+    any_horizon = ua2.selectbox(
+        "Select Strategy Horizon",
+        ["Scalping", "Intraday", "Swing (3–15D)", "Short-Term (2–8W)", "Long-Term (6M–3Y)"],
+        key="any_stock_horizon"
+    )
+    any_side = ua3.selectbox("Trade Bias", ["LONG / BUY", "SHORT / SELL"], key="any_stock_side")
+
+    if st.button(f"🧠 Run Institutional & Stalwarts Audit on {any_sym}", type="primary", key="run_any_audit"):
+        if not api_key:
+            st.error("Please add your Gemini API key in Streamlit Secrets or the sidebar.")
+        elif not any_sym:
+            st.warning("Please enter a valid NSE stock symbol.")
+        else:
+            with st.spinner(f"Fetching live OHLCV, institutional targets & market stalwarts' view for {any_sym}..."):
+                tkr = f"{any_sym}.NS"
+                df_d = yf.download(tkr, period="1y", interval="1d", progress=False)
+                df_i = yf.download(tkr, period="5d", interval=custom_interval, progress=False)
+                if isinstance(df_d.columns, pd.MultiIndex):
+                    df_d.columns = df_d.columns.get_level_values(0)
+                if isinstance(df_i.columns, pd.MultiIndex):
+                    df_i.columns = df_i.columns.get_level_values(0)
+
+                if df_d.empty or len(df_d) < 30:
+                    st.error(f"Could not fetch NSE data for `{any_sym}`. Verify the exact NSE ticker symbol.")
+                else:
+                    ltp_a = round(float(df_i["Close"].iloc[-1]) if not df_i.empty else float(df_d["Close"].iloc[-1]), 2)
+                    pdh_a = round(float(df_d["High"].iloc[-2]), 2)
+                    pdl_a = round(float(df_d["Low"].iloc[-2]), 2)
+                    ema20_a = round(float(df_d["Close"].ewm(span=med_ema, adjust=False).mean().iloc[-1]), 2)
+                    ema50_a = round(float(df_d["Close"].ewm(span=slow_ema, adjust=False).mean().iloc[-1]), 2)
+                    sma200_a = round(float(df_d["Close"].rolling(lt_sma).mean().iloc[-1]), 2) if len(df_d) >= lt_sma else ema50_a
+                    rsi_a = round(float(compute_rsi(df_d["Close"], 14).iloc[-1]), 1)
+                    h52_a = round(float(df_d["High"].max()), 2)
+
+                    tr_a = pd.concat([
+                        df_d["High"] - df_d["Low"],
+                        (df_d["High"] - df_d["Close"].shift()).abs(),
+                        (df_d["Low"] - df_d["Close"].shift()).abs()
+                    ], axis=1).max(axis=1)
+                    atr_a = round(float(tr_a.rolling(14).mean().iloc[-1]), 2)
+
+                    inst_headlines = fetch_stock_news(
+                        f"{any_sym} NSE stock brokerage target upgrade FII DII institutional buy", max_items=6
+                    )
+
+                    any_prompt = (
+                        f"You are a Managing Director & Head of Institutional Equity Research in Mumbai.\n"
+                        f"Deliver a comprehensive **{any_horizon}** ({any_side}) trade & investment audit for **{any_sym}** (NSE):\n"
+                        f"- Live CMP: ₹{ltp_a} | 52W High: ₹{h52_a} | PDH: ₹{pdh_a} | PDL: ₹{pdl_a}\n"
+                        f"- Moving Averages: Daily EMA{med_ema}=₹{ema20_a}, EMA{slow_ema}=₹{ema50_a}, SMA{lt_sma}=₹{sma200_a} | RSI(14)={rsi_a} | ATR(14)=₹{atr_a}\n"
+                        f"- User Capital: ₹{capital:,.0f} | Max Risk/Trade: ₹{max_risk_rs:,.0f} ({risk_pct}%)\n"
+                        f"- Live Brokerage, Institutional & Market Stalwarts News:\n{inst_headlines}\n\n"
+                        f"Provide a structured, high-conviction report:\n"
+                        f"1. **Institutional & Market Stalwarts Consensus:** Brokerage ratings, target prices, FII/DII or fund house positioning, and fundamental catalysts.\n"
+                        f"2. **Exact {any_horizon} Entry Trigger (₹):** Ideal breakout or pullback entry zone.\n"
+                        f"3. **Structural Stop-Loss & Trailing Rule (₹):** Exact stop-loss level and whether to use intraday or close-only trailing.\n"
+                        f"4. **Profit Target 1 & Target 2 (₹) + Position Size:** Exact rupee targets based on liquidity zones & ATR, plus recommended share quantity for ₹{max_risk_rs:,.0f} max risk."
+                    )
+
+                    clean_k = api_key.strip().strip('"').strip("'")
+                    res_text = "⚠️ AI service temporarily busy."
+                    for ver in ["v1beta", "v1"]:
+                        try:
+                            vc = genai.Client(api_key=clean_k, http_options={"api_version": ver})
+                            avail = [m.name.replace("models/", "") for m in vc.models.list() if "flash" in m.name.lower() and "image" not in m.name.lower() and "audio" not in m.name.lower()]
+                            for mn in (avail or ["gemini-2.5-flash", "gemini-2.0-flash"])[:2]:
+                                res_text = vc.models.generate_content(model=mn, contents=any_prompt).text
+                                break
+                            if "⚠️" not in res_text:
+                                break
+                        except Exception as e:
+                            res_text = f"⚠️ Gemini Error: `{e}`"
+                    st.markdown(res_text)
+
+with u_tab2:
+    r1, r2 = st.columns([2, 1])
+    radar_horizon = r1.selectbox(
+        "Select Institutional Recommendation Category",
+        [
+            "Swing & Short-Term Positional (Strong Buy Momentum)",
+            "Long-Term Wealth Compounders (1–3 Years Institutional Favorites)",
+            "High-Conviction Multibagger Candidates (3–5 Years Structural Themes)"
+        ],
+        key="radar_cat"
+    )
+    r2.write("")
+    if r2.button("🚀 Fetch Institutional Strong Buy Radar", type="primary", key="run_radar_btn"):
+        if not api_key:
+            st.error("Please add your Gemini API key in Streamlit Secrets or the sidebar.")
+        else:
+            with st.spinner(f"Scanning live institutional upgrades & screening top NSE leaders for {radar_horizon}..."):
+                macro_news = fetch_stock_news("India NSE top brokerage strong buy stock recommendations FII DII multibagger", max_items=6)
+                top_quant = full_df.sort_values(by=["6M Ret %", "Daily Vol Ratio"], ascending=[False, False]).head(12)
+                quant_summary = top_quant[["Symbol", "Sector", "LTP", "1M Ret %", "6M Ret %", "RSI (14)", "Daily EMA50", "Daily SMA200", "Daily Vol Ratio"]].to_string(index=False)
+
+                radar_prompt = (
+                    f"You are the Chief Investment Officer (CIO) of an institutional Indian equity fund.\n"
+                    f"Screen and recommend the top 5 high-conviction NSE stocks for: **{radar_horizon}**.\n\n"
+                    f"LIVE QUANTITATIVE LEADERS FROM OUR NSE SCREENER:\n{quant_summary}\n\n"
+                    f"RECENT INSTITUTIONAL BROKERAGE & FII/DII HEADLINES:\n{macro_news}\n\n"
+                    f"For each of the Top 5 Stocks, provide a clean institutional table and breakdown with:\n"
+                    f"1. **Stock & Sector** + **Institutional Rating** (`STRONG BUY` / `ACCUMULATE`)\n"
+                    f"2. **Institutional & Fundamental Thesis:** Why FIIs, domestic mutual funds, or leading brokerages see strong upward potential (earnings growth, order book, ROE/ROCE, sector tailwinds).\n"
+                    f"3. **Technical Accumulation / Entry Zone (₹)**\n"
+                    f"4. **Thesis Invalidation / Stop-Loss (₹)**\n"
+                    f"5. **Institutional Target Price & Upside Potential (%)**"
+                )
+
+                clean_k = api_key.strip().strip('"').strip("'")
+                radar_out = "⚠️ AI service temporarily busy."
+                for ver in ["v1beta", "v1"]:
+                    try:
+                        vc = genai.Client(api_key=clean_k, http_options={"api_version": ver})
+                        avail = [m.name.replace("models/", "") for m in vc.models.list() if "flash" in m.name.lower() and "image" not in m.name.lower() and "audio" not in m.name.lower()]
+                        for mn in (avail or ["gemini-2.5-flash", "gemini-2.0-flash"])[:2]:
+                            radar_out = vc.models.generate_content(model=mn, contents=radar_prompt).text
+                            break
+                        if "⚠️" not in radar_out:
+                            break
+                    except Exception as e:
+                        radar_out = f"⚠️ Gemini Error: `{e}`"
+                st.markdown(radar_out)
