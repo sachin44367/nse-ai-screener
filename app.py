@@ -743,17 +743,11 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
                 merged[-1]["tag"] += f" / {item['tag']}"
         else:
             merged.append(item)
-
     for m in merged:
         fig.add_hline(y=float(m["price"]), line_dash=m["dash"], line_color=m["color"], line_width=m["width"], row=1, col=1)
-        fig.add_annotation(
-            x=1.005, xref="paper", y=float(m["price"], yref="y1",
-            text=m["tag"], showarrow=False, xanchor="left", yanchor="middle",
-            font=dict(size=10, color=m["color"]),
-            bgcolor="rgba(15, 23, 42, 0.88)", bordercolor=m["color"], borderwidth=1, borderpad=2
-        )
+        fig.add_annotation(x=1.005, xref="paper", y=float(m["price"]), yref="y1", text=m["tag"], showarrow=False, xanchor="left", yanchor="middle", font=dict(size=10, color=m["color"]), bgcolor="rgba(15, 23, 42, 0.88)", bordercolor=m["color"], borderwidth=1, borderpad=2)
 
-    if show_rsi:
+        if show_rsi:
         fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["RSI14"], mode="lines", line=dict(color="#c084fc", width=1.5), name="RSI (14)"), row=2, col=1)
         fig.add_hline(y=70, line_dash="dash", line_color="red", row=2, col=1)
         fig.add_hline(y=30, line_dash="dash", line_color="green", row=2, col=1)
