@@ -810,7 +810,7 @@ def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subs
                 m.name.replace("models/", "") for m in ver_client.models.list()
                 if "flash" in m.name.lower() and "image" not in m.name.lower() and "audio" not in m.name.lower()
             ]
-            for model_name in (available or ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.0-flash"])[:3]:
+            for model_name in (available or ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-2.0-flash"])[:3]:
                 try:
                     return ver_client.models.generate_content(model=model_name, contents=prompt).text
                 except Exception as e:
@@ -1261,7 +1261,7 @@ with u_tab1:
                         try:
                             vc = genai.Client(api_key=clean_k, http_options={"api_version": ver})
                             avail = [m.name.replace("models/", "") for m in vc.models.list() if "flash" in m.name.lower() and "image" not in m.name.lower() and "audio" not in m.name.lower()]
-                            for mn in (avail or ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.0-flash"])[:2]:
+                            for mn in (avail or ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-2.0-flash"])[:2]:
                                 res_text = vc.models.generate_content(model=mn, contents=any_prompt).text
                                 break
                             if "⚠️" not in res_text:
@@ -1310,7 +1310,7 @@ with u_tab2:
                     try:
                         vc = genai.Client(api_key=clean_k, http_options={"api_version": ver})
                         avail = [m.name.replace("models/", "") for m in vc.models.list() if "flash" in m.name.lower() and "image" not in m.name.lower() and "audio" not in m.name.lower()]
-                        for mn in (avail or ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.0-flash"])[:2]:
+                        for mn in (avail or ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-2.0-flash"])[:2]:
                             radar_out = vc.models.generate_content(model=mn, contents=radar_prompt).text
                             break
                         if "⚠️" not in radar_out:
