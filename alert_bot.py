@@ -11,6 +11,7 @@ from datetime import datetime, time
 
 IST = pytz.timezone("Asia/Kolkata")
 STATE_FILE = "sent_alerts_state.json"
+POSITIONS_FILE = "active_positions.json"
 
 raw_token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 match = re.search(r"\d{6,15}:[A-Za-z0-9_-]{25,}", raw_token)
@@ -45,6 +46,16 @@ def load_sent_state(today_str):
 def save_sent_state(today_str, sent_dict):
     with open(STATE_FILE, "w") as f:
         json.dump({"date": today_str, "sent": sent_dict}, f)
+
+
+def load_active_positions():
+    if os.path.exists(POSITIONS_FILE):
+        try:
+            with open(POSITIONS_FILE, "r") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return []
 
 
 def send_telegram(msg):
@@ -98,6 +109,136 @@ def fetch_nse_oi_buildup(session, symbol, price_chg_pct):
         return "OI: N/A"
 
 
+def check_open_positions_guardian(positions, sent_today):
+    guardian_alerts = []
+    for pos in positions:
+        try:
+            sym = pos["symbol"]
+            ticker = f"{sym}.NS"
+            side = pos["side"]
+            entry = float(pos["entry"])
+            init_sl = float(pos["sl"])
+            target = float(pos["target"])
+            qty = int(pos["qty"])
+
+            df_d = yf.download(ticker, period="20d", interval="1d", progress=False)
+            df_i = yf.download(ticker, period="2d", interval="5m", progress=False)
+            if isinstance(df_d.columns, pd.MultiIndex):
+                df_d.columns = df_d.columns.get_level_values(0)
+            if isinstance(df_i.columns, pd.MultiIndex):
+                df_i.columns = df_i.columns.get_level_values(0)
+            if df_i.empty or len(df_d) < 15:
+                continue
+
+            tr = pd.concat([
+                df_d["High"] - df_d["Low"],
+                (df_d["High"] - df_d["Close"].shift()).abs(),
+                (df_d["Low"] - df_d["Close"].shift()).abs()
+            ], axis=1).max(axis=1)
+            atr_rs = float(tr.rolling(14).mean().iloc[-1])
+
+            latest_date = df_i.index[-1].date()
+            today_df = df_i[df_i.index.date == latest_date].copy()
+            if today_df.empty:
+                continue
+
+            ltp = float(today_df["Close"].iloc[-1])
+            tp = (today_df["High"] + today_df["Low"] + today_df["Close"]) / 3
+            vwap = float((tp * today_df["Volume"]).cumsum().iloc[-1] / max(float(today_df["Volume"].cumsum().iloc[-1]), 1))
+            ema9 = float(today_df["Close"].ewm(span=9, adjust=False).mean().iloc[-1])
+
+            alert_key = None
+            msg = ""
+
+            if side == "LONG":
+                pnl = round((ltp - entry) * qty, 2)
+                risk = max(entry - init_sl, entry * 0.003)
+                r_mult = round((ltp - entry) / risk, 2)
+                trail_sl = round(
+                    max(
+                        init_sl,
+                        entry if r_mult >= 0.8 else init_sl,
+                        min(vwap, ema9) * 0.998 if r_mult >= 1.2 else init_sl
+                    ),
+                    2
+                )
+
+                if ltp <= init_sl:
+                    alert_key = "STOP_HIT"
+                    msg = (
+                        f"🚨 *EXIT ALERT (SL HIT): {sym} LONG*\n"
+                        f"LTP: ₹{ltp:.2f} | Entry: ₹{entry} | P&L: ₹{pnl}\n"
+                        f"Action: *Exit immediately to cap loss.*"
+                    )
+                elif r_mult >= 0.8 and ltp < trail_sl:
+                    alert_key = "PROFIT_SAVE_EXIT"
+                    msg = (
+                        f"🛡️ *PROFIT-SAVE EXIT: {sym} LONG*\n"
+                        f"LTP: ₹{ltp:.2f} broke Trailing SL ₹{trail_sl} | Locked P&L: ₹{pnl}\n"
+                        f"Action: *Exit now to protect profit.*"
+                    )
+                elif ltp >= target:
+                    rev_tgt = round(ltp + 0.75 * atr_rs, 2)
+                    alert_key = "TARGET_HIT"
+                    msg = (
+                        f"🎯 *TARGET REACHED: {sym} LONG*\n"
+                        f"LTP: ₹{ltp:.2f} (Target ₹{target} hit!) | Live P&L: +₹{pnl}\n"
+                        f"Action: *Book 60–70% profit now. If holding runner, raise SL to ₹{trail_sl} & revise Target to ₹{rev_tgt}.*"
+                    )
+                elif r_mult >= 1.2:
+                    alert_key = "TRAIL_UPDATE"
+                    msg = (
+                        f"📈 *REVISE STOP-LOSS UP: {sym} LONG (+{r_mult}R)*\n"
+                        f"LTP: ₹{ltp:.2f} | Live P&L: +₹{pnl}\n"
+                        f"Action: *Move SL up from ₹{init_sl} to ₹{trail_sl} (risk-free profit lock).*"
+                    )
+            else:
+                pnl = round((entry - ltp) * qty, 2)
+                risk = max(init_sl - entry, entry * 0.003)
+                r_mult = round((entry - ltp) / risk, 2)
+                trail_sl = round(
+                    min(
+                        init_sl,
+                        entry if r_mult >= 0.8 else init_sl,
+                        max(vwap, ema9) * 1.002 if r_mult >= 1.2 else init_sl
+                    ),
+                    2
+                )
+                if ltp >= init_sl:
+                    alert_key = "STOP_HIT"
+                    msg = (
+                        f"🚨 *EXIT ALERT (SL HIT): {sym} SHORT*\n"
+                        f"LTP: ₹{ltp:.2f} | Entry: ₹{entry} | P&L: ₹{pnl}\n"
+                        f"Action: *Cover short immediately.*"
+                    )
+                elif r_mult >= 0.8 and ltp > trail_sl:
+                    alert_key = "PROFIT_SAVE_EXIT"
+                    msg = (
+                        f"🛡️ *PROFIT-SAVE EXIT: {sym} SHORT*\n"
+                        f"LTP: ₹{ltp:.2f} broke Trailing SL ₹{trail_sl} | Locked P&L: ₹{pnl}\n"
+                        f"Action: *Cover now to protect profit.*"
+                    )
+                elif ltp <= target:
+                    rev_tgt = round(ltp - 0.75 * atr_rs, 2)
+                    alert_key = "TARGET_HIT"
+                    msg = (
+                        f"🎯 *TARGET REACHED: {sym} SHORT*\n"
+                        f"LTP: ₹{ltp:.2f} (Target ₹{target} hit!) | Live P&L: +₹{pnl}\n"
+                        f"Action: *Book 60–70% profit now. If holding runner, lower SL to ₹{trail_sl} & revise Target to ₹{rev_tgt}.*"
+                    )
+                elif r_mult >= 1.2:
+                    alert_key = "TRAIL_UPDATE"
+                    msg = (
+                        f"📉 *REVISE STOP-LOSS DOWN: {sym} SHORT (+{r_mult}R)*\n"
+                        f"LTP: ₹{ltp:.2f} | Live P&L: +₹{pnl}\n"
+                        f"Action: *Lower SL from ₹{init_sl} to ₹{trail_sl} (risk-free profit lock).*"
+                    )
+            if alert_key and sent_today.get(f"GUARD_{sym}_{alert_key}") != "SENT":
+                guardian_alerts.append(msg)
+                sent_today[f"GUARD_{sym}_{alert_key}"] = "SENT"
+        except Exception:
+            continue
+    return guardian_alerts
 def get_fno_tickers():
     try:
         url = "https://" + "nseindia.com"
@@ -117,60 +258,55 @@ def get_fno_tickers():
     except Exception:
         pass
     return sorted(list(set(FALLBACK_FNO)))
-
-
 def run_alert_scan(capital=100000, risk_pct=1.0):
     now_ist = datetime.now(IST)
     today_str = now_ist.strftime("%Y-%m-%d")
-    is_manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
     is_eod_window = time(15, 10) <= now_ist.time() <= time(15, 35)
-
-    if now_ist.weekday() >= 5 or not (time(9, 15) <= now_ist.time() <= time(15, 35)):
-        if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-            print("Outside NSE market hours. Skipping scan.")
-            return
-
+    is_market_hours = (now_ist.weekday() < 5) and (time(9, 15) <= now_ist.time() <= time(15, 35))
+    if not is_market_hours:
+        print("Outside NSE market hours (9:15 AM - 3:35 PM IST). Skipping scan.")
+        return
     sent_today = load_sent_state(today_str)
+    all_messages = []
+    active_positions = load_active_positions()
+    if active_positions:
+        guard_msgs = check_open_positions_guardian(active_positions, sent_today)
+        all_messages.extend(guard_msgs)
     tickers = get_fno_tickers()
-
     data_d = yf.download(tickers, period="6mo", interval="1d", group_by="ticker", progress=False, threads=True)
     data_i = yf.download(tickers, period="5d", interval="5m", group_by="ticker", progress=False, threads=True)
-
-    intraday_candidates = []
-    swing_candidates = []
+    candidates = []
     max_risk = capital * (risk_pct / 100)
-
     for ticker in tickers:
         try:
             df_d = data_d[ticker].dropna(how="all")
             df_i = data_i[ticker].dropna(how="all")
             if len(df_d) < 55 or df_i.empty:
                 continue
-
             close_d = df_d["Close"]
+            high_d = df_d["High"]
+            low_d = df_d["Low"]
             pdc = float(close_d.iloc[-2])
-            pdh = float(df_d["High"].iloc[-2])
-            pdl = float(df_d["Low"].iloc[-2])
-
+            pdh = float(high_d.iloc[-2])
+            pdl = float(low_d.iloc[-2])
             tr = pd.concat([
-                df_d["High"] - df_d["Low"],
-                (df_d["High"] - close_d.shift()).abs(),
-                (df_d["Low"] - close_d.shift()).abs()
+                high_d - low_d,
+                (high_d - close_d.shift()).abs(),
+                (low_d - close_d.shift()).abs()
             ], axis=1).max(axis=1)
             atr_14 = float(tr.rolling(14).mean().iloc[-1])
             atr_pct = (atr_14 / pdc) * 100
-
+            daily_ranges = (high_d - low_d).iloc[-8:-1]
+            is_nr7 = bool(float(daily_ranges.iloc[-1]) <= float(daily_ranges.min()) * 1.02)
             ema_20 = float(close_d.ewm(span=20, adjust=False).mean().iloc[-1])
             ema_50 = float(close_d.ewm(span=50, adjust=False).mean().iloc[-1])
-            high_10d = float(df_d["High"].iloc[-11:-1].max())
+            high_10d = float(high_d.iloc[-11:-1].max())
             avg_vol_20d = float(df_d["Volume"].iloc[-21:-1].mean())
             d_vol_ratio = round(float(df_d["Volume"].iloc[-1]) / avg_vol_20d, 2) if avg_vol_20d > 0 else 1.0
-
             latest_date = df_i.index[-1].date()
             today_df = df_i[df_i.index.date == latest_date].copy()
             if len(today_df) < 3:
                 continue
-
             ltp = float(today_df["Close"].iloc[-1])
             day_chg_pct = ((ltp - pdc) / pdc) * 100
             tp = (today_df["High"] + today_df["Low"] + today_df["Close"]) / 3
@@ -179,10 +315,8 @@ def run_alert_scan(capital=100000, risk_pct=1.0):
                 continue
             vwap = float((tp * today_df["Volume"]).cumsum().iloc[-1] / cum_vol.iloc[-1])
             ema9_5m = float(today_df["Close"].ewm(span=9, adjust=False).mean().iloc[-1])
-
             orb_high = float(today_df["High"].iloc[:3].max())
             orb_low = float(today_df["Low"].iloc[:3].min())
-
             bars_elapsed = len(today_df)
             today_vol = float(today_df["Volume"].sum())
             past_dates = sorted(list(set(df_i.index.date)))[:-1]
@@ -192,103 +326,96 @@ def run_alert_scan(capital=100000, risk_pct=1.0):
             ]
             avg_vol = np.mean(past_vols) if past_vols else today_vol
             rvol = round(today_vol / avg_vol, 2) if avg_vol > 0 else 1.0
-
             recent_vols = today_df["Volume"].iloc[-11:-1]
             avg_5m_vol = float(recent_vols.mean()) if len(recent_vols) >= 3 else 0
             vol_spike = round(float(today_df["Volume"].iloc[-1]) / avg_5m_vol, 1) if avg_5m_vol > 0 else 1.0
-
             sym = ticker.replace(".NS", "")
+            if is_nr7 and len(today_df) >= 6:
+                recent_6 = today_df.iloc[-6:]
+                coil_pct = ((float(recent_6["High"].max()) - float(recent_6["Low"].min())) / max(ltp, 1)) * 100
+                if coil_pct <= 0.65 and sent_today.get(f"COIL_{sym}") != "SENT":
+                    candidates.append({
+                        "score": rvol + 1.0,
+                        "sym": sym,
+                        "chg": day_chg_pct,
+                        "text": (
+                            f"💥 *PRE-BREAKOUT COIL (NR7 + Tight Range): {sym}*\n"
+                            f"LTP: ₹{ltp:.2f} | Long Trigger: >₹{max(pdh, orb_high):.2f} | Short Trigger: <₹{min(pdl, orb_low):.2f}"
+                        )
+                    })
+                    sent_today[f"COIL_{sym}"] = "SENT"
 
-            # 1. SCALPING & INTRADAY ALERTS
             if atr_pct >= 1.2 and rvol >= 1.15:
                 tier = None
-                label = ""
-                sl = t1 = 0.0
-                qty = 0
+                msg = ""
                 if ltp > pdh and ltp > vwap and ltp > orb_high and rvol >= 1.3:
-                    tier, label = "L1", f"🟢 *A+ INTRADAY LONG: {sym}*"
+                    tier = "L1"
                     sl = round(max(pdh, vwap) * 0.997, 2)
                     t1 = round(ltp + (ltp - sl) * 1.5, 2)
                     qty = int(max_risk / max(ltp - sl, 0.5))
+                    msg = f"🟢 *A+ INTRADAY LONG: {sym}*\nLTP: ₹{ltp:.2f} (+{day_chg_pct:.2f}%) | RVOL: {rvol}x\nSL: ₹{sl} | T1: ₹{t1} | MIS Qty: {qty}"
                 elif ltp > vwap and ltp > orb_high and day_chg_pct >= 1.0:
-                    tier, label = "L2", f"🟢 *TREND LONG: {sym}*"
+                    tier = "L2"
                     sl = round(vwap * 0.996, 2)
                     t1 = round(ltp + (ltp - sl) * 1.5, 2)
                     qty = int(max_risk / max(ltp - sl, 0.5))
+                    msg = f"🟢 *TREND LONG: {sym}*\nLTP: ₹{ltp:.2f} (+{day_chg_pct:.2f}%) | RVOL: {rvol}x\nSL: ₹{sl} | T1: ₹{t1} | MIS Qty: {qty}"
                 elif vol_spike >= 2.2 and ltp > vwap and ltp > ema9_5m and day_chg_pct >= 0.7:
-                    tier, label = "SCALP_L", f"⚡ *SCALP BUY (5m Spike {vol_spike}x): {sym}*"
+                    tier = "SCALP_L"
                     sl = round(ltp * 0.995, 2)
                     t1 = round(ltp * 1.008, 2)
                     qty = int(max_risk / max(ltp * 0.005, 0.5))
+                    msg = f"⚡ *SCALP BUY ({vol_spike}x 5m Vol): {sym}*\nLTP: ₹{ltp:.2f} (+{day_chg_pct:.2f}%) | SL: ₹{sl} | T1: ₹{t1} | MIS Qty: {qty}"
                 elif ltp < pdl and ltp < vwap and ltp < orb_low and rvol >= 1.3:
-                    tier, label = "S1", f"🔴 *A+ INTRADAY SHORT: {sym}*"
+                    tier = "S1"
                     sl = round(min(pdl, vwap) * 1.003, 2)
                     t1 = round(ltp - (sl - ltp) * 1.5, 2)
                     qty = int(max_risk / max(sl - ltp, 0.5))
+                    msg = f"🔴 *A+ INTRADAY SHORT: {sym}*\nLTP: ₹{ltp:.2f} ({day_chg_pct:.2f}%) | RVOL: {rvol}x\nSL: ₹{sl} | T1: ₹{t1} | MIS Qty: {qty}"
                 elif ltp < vwap and ltp < orb_low and day_chg_pct <= -1.0:
-                    tier, label = "S2", f"🔴 *TREND SHORT: {sym}*"
+                    tier = "S2"
                     sl = round(vwap * 1.004, 2)
                     t1 = round(ltp - (sl - ltp) * 1.5, 2)
                     qty = int(max_risk / max(sl - ltp, 0.5))
+                    msg = f"🔴 *TREND SHORT: {sym}*\nLTP: ₹{ltp:.2f} ({day_chg_pct:.2f}%) | RVOL: {rvol}x\nSL: ₹{sl} | T1: ₹{t1} | MIS Qty: {qty}"
                 elif vol_spike >= 2.2 and ltp < vwap and ltp < ema9_5m and day_chg_pct <= -0.7:
-                    tier, label = "SCALP_S", f"⚡ *SCALP SELL (5m Spike {vol_spike}x): {sym}*"
+                    tier = "SCALP_S"
                     sl = round(ltp * 1.005, 2)
                     t1 = round(ltp * 0.992, 2)
                     qty = int(max_risk / max(ltp * 0.005, 0.5))
-
+                    msg = f"⚡ *SCALP SELL ({vol_spike}x 5m Vol): {sym}*\nLTP: ₹{ltp:.2f} ({day_chg_pct:.2f}%) | SL: ₹{sl} | T1: ₹{t1} | MIS Qty: {qty}"
                 if tier and sent_today.get(sym) != tier and sent_today.get(sym) not in ("L1", "S1"):
-                    intraday_candidates.append({
-                        "sym": sym, "tier": tier, "label": label, "ltp": ltp, "chg": day_chg_pct,
-                        "rvol": rvol, "sl": sl, "t1": t1, "qty": qty
-                    })
-
-            # 2. SWING / POSITIONAL CALLS (Sent at EOD 3:10-3:35 PM IST or Manual Run)
-            if (is_eod_window or is_manual) and ltp > ema_20 > ema_50 and ltp >= high_10d * 0.995 and d_vol_ratio >= 1.3:
+                    candidates.append({"score": rvol, "sym": sym, "chg": day_chg_pct, "text": msg})
+                    sent_today[sym] = tier
+            if is_eod_window and ltp > ema_20 > ema_50 and ltp >= high_10d * 0.995 and d_vol_ratio >= 1.3:
                 if sent_today.get(f"SWING_{sym}") != "DONE":
                     sw_sl = round(ltp - 1.5 * atr_14, 2)
                     sw_t1 = round(ltp + 3.0 * atr_14, 2)
                     sw_qty = int(max_risk / max(1.5 * atr_14, 1.0))
-                    swing_candidates.append((
-                        d_vol_ratio,
-                        f"🌊 *SWING CALL (3–15D): {sym}*\n"
-                        f"CMP: ₹{ltp:.2f} | Vol: {d_vol_ratio}x 20D Avg\n"
-                        f"SL: ₹{sw_sl} | Target: ₹{sw_t1} | CNC Qty: {sw_qty}"
-                    ))
+                    candidates.append({
+                        "score": d_vol_ratio,
+                        "sym": sym,
+                        "chg": day_chg_pct,
+                        "text": f"🌊 *SWING CALL (3–15D): {sym}*\nCMP: ₹{ltp:.2f} | Vol: {d_vol_ratio}x | SL: ₹{sw_sl} | Target: ₹{sw_t1} | CNC Qty: {sw_qty}"
+                    })
                     sent_today[f"SWING_{sym}"] = "DONE"
         except Exception:
             continue
-
-    intraday_candidates.sort(key=lambda x: x["rvol"], reverse=True)
-    top_intra = intraday_candidates[:5]
-    messages = []
-
-    if top_intra:
+    candidates.sort(key=lambda x: x["score"], reverse=True)
+    top_cands = candidates[:5]
+    if top_cands:
         nse_sess = create_nse_session()
-        for c in top_intra:
+        for c in top_cands:
             oi_tag = fetch_nse_oi_buildup(nse_sess, c["sym"], c["chg"])
-            messages.append(
-                f"{c['label']}\n"
-                f"LTP: ₹{c['ltp']:.2f} ({c['chg']:+.2f}%) | RVOL: {c['rvol']}x | *{oi_tag}*\n"
-                f"SL: ₹{c['sl']} | T1: ₹{c['t1']} | MIS Qty: {c['qty']}"
-            )
-            sent_today[c["sym"]] = c["tier"]
-
-    if swing_candidates:
-        swing_candidates.sort(key=lambda x: x[0], reverse=True)
-        for _, sw_msg in swing_candidates[:3]:
-            messages.append(sw_msg)
-
+            all_messages.append(f"{c['text']}\nDerivatives: *{oi_tag}*")
     save_sent_state(today_str, sent_today)
     dashboard_link = "https://" + "nse-ai-screener-sachin.streamlit.app"
-
-    if messages:
-        header = f"📊 *NSE Multi-Horizon Desk Alert ({now_ist.strftime('%I:%M %p IST')})*\n\n"
-        body = "\n\n".join(messages)
-        footer = f"\n\n🔗 [Open Multi-Horizon Dashboard]({dashboard_link})"
+    if all_messages:
+        header = f"🏛️ *NSE Institutional Desk & Position Guardian ({now_ist.strftime('%I:%M %p IST')})*\n\n"
+        body = "\n\n".join(all_messages)
+        footer = f"\n\n🔗 [Open Live Dashboard & Guardian]({dashboard_link})"
         send_telegram(header + body + footer)
-    elif is_manual:
-        send_telegram(f"✅ *Multi-Horizon Scan Complete ({now_ist.strftime('%I:%M %p IST')})* — No new unalerted calls right now.")
-
-
+    else:
+        print(f"Scan complete ({now_ist.strftime('%I:%M %p IST')}) — No new unalerted setups or position exits.")
 if __name__ == "__main__":
     run_alert_scan()
