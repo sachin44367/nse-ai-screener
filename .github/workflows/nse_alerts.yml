@@ -1,8 +1,6 @@
 name: NSE Intraday Mobile Alerts
 
 on:
-  schedule:
-    - cron: '*/15 3-9 * * 1-5'
   workflow_dispatch:
 
 jobs:
