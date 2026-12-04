@@ -802,23 +802,11 @@ def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subs
         "(b) Exact Breakout/Pullback Entry Trigger (both Long trigger & Short trigger if coiled), (c) Structural Stop-Loss, (d) Target 1 & Target 2, and (e) Exact Invalidation Condition."
     ])
 
-    last_err = ""
-    for api_ver in ["v1beta", "v1"]:
         try:
-            ver_client = genai.Client(api_key=clean_key, http_options={"api_version": api_ver})
-            available = [
-                m.name.replace("models/", "") for m in ver_client.models.list()
-                if "flash" in m.name.lower() and "image" not in m.name.lower() and "audio" not in m.name.lower()
-            ]
-            for model_name in (available or ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-2.0-flash"])[:3]:
-                try:
-                    return ver_client.models.generate_content(model=model_name, contents=prompt).text
-                except Exception as e:
-                    last_err = str(e)
-        except Exception as e:
-            last_err = str(e)
-    return f"⚠️ **Gemini API Notice:** `{last_err}`"
-
+        client = genai.Client(api_key=clean_key)
+        return client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt).text
+    except Exception as e:
+        return f"⚠️ **Gemini API Notice:** `{e}`"
 
 now_ist = get_ist_now()
 market_open = is_nse_market_open(now_ist)
@@ -1254,21 +1242,14 @@ with u_tab1:
                         f"3. **Structural Stop-Loss & Trailing Rule (₹):** Exact stop-loss level and whether to use intraday or close-only trailing.\n"
                         f"4. **Profit Target 1 & Target 2 (₹) + Position Size:** Exact rupee targets based on liquidity zones & ATR, plus recommended share quantity for ₹{max_risk_rs:,.0f} max risk."
                     )
-
                     clean_k = api_key.strip().strip('"').strip("'")
-                    vc = genai.Client(api_key=clean_k)
-                    res_text = vc.models.generate_content(model="gemini-3.5-flash-lite", contents=any_prompt).text
-                        try:
-                            vc = genai.Client(api_key=clean_k, http_options={"api_version": ver})
-                            avail = [m.name.replace("models/", "") for m in vc.models.list() if "flash" in m.name.lower() and "image" not in m.name.lower() and "audio" not in m.name.lower()]
-                            for mn in (avail or ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-2.0-flash"])[:2]:
-                                res_text = vc.models.generate_content(model=mn, contents=any_prompt).text
-                                break
-                            if "⚠️" not in res_text:
-                                break
-                        except Exception as e:
-                            res_text = f"⚠️ Gemini Error: `{e}`"
+                    try:
+                        vc = genai.Client(api_key=clean_k)
+                        res_text = vc.models.generate_content(model="gemini-3.5-flash-lite", contents=any_prompt).text
+                    except Exception as e:
+                        res_text = f"⚠️ Gemini Error: `{e}`"
                     st.markdown(res_text)
+
 
 with u_tab2:
     r1, r2 = st.columns([2, 1])
@@ -1305,16 +1286,9 @@ with u_tab2:
                 )
 
                 clean_k = api_key.strip().strip('"').strip("'")
-                vc = genai.Client(api_key=clean_k)
-                res_text = vc.models.generate_content(model="gemini-3.5-flash-lite", contents=any_prompt).text
-                    try:
-                        vc = genai.Client(api_key=clean_k, http_options={"api_version": ver})
-                        avail = [m.name.replace("models/", "") for m in vc.models.list() if "flash" in m.name.lower() and "image" not in m.name.lower() and "audio" not in m.name.lower()]
-                        for mn in (avail or ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-2.0-flash"])[:2]:
-                            radar_out = vc.models.generate_content(model=mn, contents=radar_prompt).text
-                            break
-                        if "⚠️" not in radar_out:
-                            break
-                    except Exception as e:
-                        radar_out = f"⚠️ Gemini Error: `{e}`"
+                try:
+                    vc = genai.Client(api_key=clean_k)
+                    radar_out = vc.models.generate_content(model="gemini-3.5-flash-lite", contents=radar_prompt).text
+                except Exception as e:
+                    radar_out = f"⚠️ Gemini Error: `{e}`"
                 st.markdown(radar_out)
