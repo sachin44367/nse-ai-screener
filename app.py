@@ -591,6 +591,38 @@ def compute_liquidity_and_swings(ticker):
     liq_high = round(float(bins[high_vol_bins.max() + 1]), 2)
 
     return {"ohlc": ohlc, "swings": swings, "poc": poc_price, "liq_low": liq_low, "liq_high": liq_high}
+def add_chart_indicators(df, show_bb=True, show_st=True):
+    if show_bb:
+        mid = df["Close"].rolling(20).mean()
+        std = df["Close"].rolling(20).std()
+        df["BB_UPPER"] = mid + 2 * std
+        df["BB_LOWER"] = mid - 2 * std
+
+    if show_st:
+        hl2 = (df["High"] + df["Low"]) / 2
+        tr = pd.concat([
+            df["High"] - df["Low"],
+            (df["High"] - df["Close"].shift()).abs(),
+            (df["Low"] - df["Close"].shift()).abs()
+        ], axis=1).max(axis=1)
+        atr = tr.rolling(10).mean()
+        upper = hl2 + 3 * atr
+        lower = hl2 - 3 * atr
+        st_line = [np.nan] * len(df)
+        trend = 1
+        for i in range(1, len(df)):
+            if pd.isna(atr.iloc[i]):
+                continue
+            if df["Close"].iloc[i] > upper.iloc[i - 1]:
+                trend = 1
+            elif df["Close"].iloc[i] < lower.iloc[i - 1]:
+                trend = -1
+            st_line[i] = lower.iloc[i] if trend == 1 else upper.iloc[i]
+        df["SUPERTREND"] = st_line
+
+    df["RSI14"] = compute_rsi(df["Close"], 14)
+    return df
+
 def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, med_ema, slow_ema, lt_sma, row_meta=None, pos_overlay=None):
     from plotly.subplots import make_subplots
 
