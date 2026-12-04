@@ -802,7 +802,7 @@ def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subs
         "(b) Exact Breakout/Pullback Entry Trigger (both Long trigger & Short trigger if coiled), (c) Structural Stop-Loss, (d) Target 1 & Target 2, and (e) Exact Invalidation Condition."
     ])
 
-        try:
+    try:
         client = genai.Client(api_key=clean_key)
         return client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt).text
     except Exception as e:
