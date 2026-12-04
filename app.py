@@ -745,9 +745,9 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
             merged.append(item)
 
     for m in merged:
-        fig.add_hline(y=m["price"], line_dash=m["dash"], line_color=m["color"], line_width=m["width"], row=1, col=1)
+        fig.add_hline(y=float(m["price"]), line_dash=m["dash"], line_color=m["color"], line_width=m["width"], row=1, col=1)
         fig.add_annotation(
-            x=1.005, xref="paper", y=m["price"], yref="y1",
+            x=1.005, xref="paper", y=float(m["price"], yref="y1",
             text=m["tag"], showarrow=False, xanchor="left", yanchor="middle",
             font=dict(size=10, color=m["color"]),
             bgcolor="rgba(15, 23, 42, 0.88)", bordercolor=m["color"], borderwidth=1, borderpad=2
