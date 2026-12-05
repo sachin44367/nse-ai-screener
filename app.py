@@ -838,7 +838,9 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
     if show_rsi:
         fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["RSI14"], mode="lines", line=dict(color="#c084fc", width=1.6), name="RSI (14)"), row=2, col=1)
         fig.add_hline(y=70, line_dash="dash", line_color="red", row=2, col=1)
+        fig.add_shape(type="line", x0=0, x1=1, xref="paper", y0=50, y1=50, yref="y2", line=dict(color="#facc15", width=1.2, dash="dot"))
         fig.add_hline(y=30, line_dash="dash", line_color="green", row=2, col=1)
+        fig.update_yaxes(range=[0, 100], tickvals=[30, 50, 70], row=2, col=1)
 
     fig.update_layout(
         title=dict(text=f"{label_name} — {level_horizon} ({zoom_window})", y=0.97),
@@ -1317,20 +1319,28 @@ with u_tab1:
                     inst_headlines = fetch_stock_news(
                         f"{any_sym} NSE stock brokerage target upgrade FII DII institutional buy", max_items=6
                     )
+                    curr_dt_str = get_ist_now().strftime("%d %B %Y")
+                    curr_yr = get_ist_now().year
+                    inst_headlines = fetch_stock_news(
+                        f"{any_sym} NSE stock brokerage target upgrade FII DII institutional buy {curr_yr}", max_items=6
+                    )
 
                     any_prompt = (
-                        f"You are a Managing Director & Head of Institutional Equity Research in Mumbai.\n"
+                        f"Current Date: {curr_dt_str} (Year {curr_yr}).\n"
+                        f"You are a Multi-Institutional Equity Research & Execution Desk synthesizing live technicals with consensus views across top Indian & global brokerages (Motilal Oswal, ICICI Direct, Kotak, Axis, Jefferies, Morgan Stanley), mutual funds, and market stalwarts.\n"
+                        f"STRICT RULE: Anchor ALL dates, prices, targets, and catalysts strictly to {curr_dt_str} ({curr_yr}) live data below. Never output 2023/2024 dates or fictional single-firm memos.\n\n"
                         f"Deliver a comprehensive **{any_horizon}** ({any_side}) trade & investment audit for **{any_sym}** (NSE):\n"
-                        f"- Live CMP: ₹{ltp_a} | 52W High: ₹{h52_a} | PDH: ₹{pdh_a} | PDL: ₹{pdl_a}\n"
+                        f"- Live CMP ({curr_dt_str}): ₹{ltp_a} | 52W High: ₹{h52_a} | PDH: ₹{pdh_a} | PDL: ₹{pdl_a}\n"
                         f"- Moving Averages: Daily EMA{med_ema}=₹{ema20_a}, EMA{slow_ema}=₹{ema50_a}, SMA{lt_sma}=₹{sma200_a} | RSI(14)={rsi_a} | ATR(14)=₹{atr_a}\n"
                         f"- User Capital: ₹{capital:,.0f} | Max Risk/Trade: ₹{max_risk_rs:,.0f} ({risk_pct}%)\n"
-                        f"- Live Brokerage, Institutional & Market Stalwarts News:\n{inst_headlines}\n\n"
+                        f"- Live {curr_yr} Brokerage, Institutional & Market Stalwarts News:\n{inst_headlines}\n\n"
                         f"Provide a structured, high-conviction report:\n"
-                        f"1. **Institutional & Market Stalwarts Consensus:** Brokerage ratings, target prices, FII/DII or fund house positioning, and fundamental catalysts.\n"
+                        f"1. **{curr_yr} Multi-Institutional & Market Stalwarts Consensus:** Brokerage ratings, target prices, FII/DII or fund house positioning, and fundamental catalysts.\n"
                         f"2. **Exact {any_horizon} Entry Trigger (₹):** Ideal breakout or pullback entry zone.\n"
                         f"3. **Structural Stop-Loss & Trailing Rule (₹):** Exact stop-loss level and whether to use intraday or close-only trailing.\n"
                         f"4. **Profit Target 1 & Target 2 (₹) + Position Size:** Exact rupee targets based on liquidity zones & ATR, plus recommended share quantity for ₹{max_risk_rs:,.0f} max risk."
                     )
+
                     clean_k = api_key.strip().strip('"').strip("'")
                     try:
                         vc = genai.Client(api_key=clean_k)
@@ -1338,6 +1348,8 @@ with u_tab1:
                     except Exception as e:
                         res_text = f"⚠️ Gemini Error: `{e}`"
                     st.markdown(res_text)
+
+                    
 with u_tab2:
     r1, r2 = st.columns([2, 1])
     radar_horizon = r1.selectbox(
