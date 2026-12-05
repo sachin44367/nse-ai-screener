@@ -850,7 +850,7 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         ), row=1, col=1)
 
     fig.update_yaxes(range=[final_y_min, final_y_max], gridcolor="rgba(148,163,184,0.12)", row=1, col=1)
-    fig.update_xaxes(gridcolor="rgba(148,163,184,0.12)", row=1, col=1)
+    fig.update_xaxes(type="category", nticks=10, gridcolor="rgba(148,163,184,0.12)")
 
     if show_rsi:
         fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["RSI14"], mode="lines", line=dict(color="#c084fc", width=1.8), name="RSI (14)"), row=2, col=1)
