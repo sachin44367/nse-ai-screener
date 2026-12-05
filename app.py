@@ -786,11 +786,15 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         else:
             merged.append(item)
 
-    for m in merged:
-        if m["price"] is None or pd.isna(m["price"]):
+        for m in merged:
+        try:
+            y_val = float(m["price"])
+            if not np.isfinite(y_val):
+                continue
+            fig.add_hline(y=y_val, line_dash=m["dash"], line_color=m["color"], line_width=m["width"], row=1, col=1)
+            fig.add_annotation(x=1.005, xref="paper", y=y_val, yref="y1", text=m["tag"], showarrow=False, xanchor="left", yanchor="middle", font=dict(size=10, color=m["color"]), bgcolor="rgba(15, 23, 42, 0.92)", bordercolor=m["color"], borderwidth=1, borderpad=2)
+        except Exception:
             continue
-        fig.add_hline(y=float(m["price"]), line_dash=m["dash"], line_color=m["color"], line_width=m["width"], row=1, col=1)
-        fig.add_annotation(x=1.005, xref="paper", y=float(m["price"]), yref="y1", text=m["tag"], showarrow=False, xanchor="left", yanchor="middle", font=dict(size=10, color=m["color"]), bgcolor="rgba(15, 23, 42, 0.92)", bordercolor=m["color"], borderwidth=1, borderpad=2)
 
     all_y = [vis_low, vis_high] + [m["price"] for m in merged if not pd.isna(m["price"])]
     final_y_min = min(all_y) - (0.12 * vis_span)
@@ -947,11 +951,11 @@ else:
             p1, p2, p3, p4, p5, p6 = st.columns(6)
             p_sym = p1.selectbox("Stock Symbol", full_df["Symbol"].sort_values().tolist(), key="guard_sym")
             default_ltp = float(full_df[full_df["Symbol"] == p_sym]["LTP"].iloc[0])
-            p_side = p2.selectbox("Direction", ["LONG", "SHORT"], key="guard_side")
+            p_side = p2.selectbox("Direction", ["LONG", "SHORT", "PENDING LONG", "PENDING SHORT"], key="guard_side")
             p_entry = p3.number_input("Entry Price (₹)", min_value=1.0, value=default_ltp, step=0.5, key="guard_entry")
             p_qty = p4.number_input("Quantity", min_value=1, value=100, step=10, key="guard_qty")
-            p_sl = p5.number_input("Initial Stop-Loss (₹)", min_value=1.0, value=round(default_ltp * (0.99 if p_side == "LONG" else 1.01), 2), step=0.5, key="guard_sl")
-            p_target = p6.number_input("Expected Target (₹)", min_value=1.0, value=round(default_ltp * (1.02 if p_side == "LONG" else 0.98), 2), step=0.5, key="guard_tgt")
+            p_sl = p5.number_input("Initial Stop-Loss (₹)", min_value=1.0, value=round(default_ltp * (0.99 if "LONG" in p_side else 1.01), 2), step=0.5, key="guard_sl")
+            p_target = p6.number_input("Expected Target (₹)", min_value=1.0, value=round(default_ltp * (1.02 if "LONG" in p_side else 0.98), 2), step=0.5, key="guard_tgt")
 
             if st.button("💾 Save & Start Watching Position", type="primary"):
                 updated = [p for p in positions_list if p["symbol"] != p_sym]
