@@ -752,7 +752,7 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         add_lvl(pos_overlay["Entry"], f"ENTRY ₹{pos_overlay['Entry']}", "#38bdf8", "solid", 2.0, force_show=True)
         add_lvl(pos_overlay["Smart Trailing SL"], f"SL ₹{pos_overlay['Smart Trailing SL']}", "#ff4d4d", "dash", 2.0, force_show=True)
         add_lvl(pos_overlay["Revised Target"], f"TGT ₹{pos_overlay['Revised Target']}", "#00ff88", "dot", 2.0, force_show=True)
-        elif row_meta is not None:
+    elif row_meta is not None:
         ltp = float(row_meta.get("LTP", plot_df["Close"].iloc[-1]))
         atr_rs = float(row_meta.get("ATR Rs", ltp * 0.015))
         vwap_v = float(row_meta.get("VWAP", ltp))
