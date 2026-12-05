@@ -693,9 +693,9 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         else:
             plot_df = df.iloc[-130:].copy()
 
-    rows_cnt = 1 + int(show_rsi)
-    heights = [0.74, 0.26] if show_rsi else [1.0]
-    fig = make_subplots(rows=rows_cnt, cols=1, shared_xaxes=True, vertical_spacing=0.05, row_heights=heights)
+    rows_cnt = 2 if show_rsi else 1
+    heights = [0.72, 0.28] if show_rsi else [1.0]
+    fig = make_subplots(rows=rows_cnt, cols=1, shared_xaxes=True, vertical_spacing=0.06, row_heights=heights)
 
     fig.add_trace(go.Candlestick(
         x=plot_df.index, open=plot_df["Open"], high=plot_df["High"],
@@ -752,30 +752,47 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         add_lvl(pos_overlay["Entry"], f"ENTRY ₹{pos_overlay['Entry']}", "#38bdf8", "solid", 2.0, force_show=True)
         add_lvl(pos_overlay["Smart Trailing SL"], f"SL ₹{pos_overlay['Smart Trailing SL']}", "#ff4d4d", "dash", 2.0, force_show=True)
         add_lvl(pos_overlay["Revised Target"], f"TGT ₹{pos_overlay['Revised Target']}", "#00ff88", "dot", 2.0, force_show=True)
-    elif row_meta is not None:
+        elif row_meta is not None:
         ltp = float(row_meta.get("LTP", plot_df["Close"].iloc[-1]))
         atr_rs = float(row_meta.get("ATR Rs", ltp * 0.015))
         vwap_v = float(row_meta.get("VWAP", ltp))
-        is_bull = float(row_meta.get("Day Chg %", 0)) >= 0
-        if level_horizon == "Scalping":
-            b_p, h_p, s_p, t_p = round(ltp, 2), round(vwap_v, 2), round(ltp * (0.995 if is_bull else 1.005), 2), round(ltp * (1.008 if is_bull else 0.992), 2)
-        elif level_horizon == "Intraday":
-            b_p, h_p = round(float(row_meta.get("PDH", ltp)) if is_bull else float(row_meta.get("PDL", ltp)), 2), round(vwap_v, 2)
-            s_p, t_p = round(float(row_meta.get("Suggested SL", ltp * 0.995)), 2), round(ltp + (1.5 * atr_rs if is_bull else -1.5 * atr_rs), 2)
-        elif level_horizon == "Swing (3-15D)":
-            b_p, h_p = round(float(row_meta.get(f"Daily EMA{med_ema}", ltp)), 2), round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)), 2)
-            s_p, t_p = round(ltp - (1.5 * atr_rs if is_bull else -1.5 * atr_rs), 2), round(ltp + (3.0 * atr_rs if is_bull else -3.0 * atr_rs), 2)
-        elif level_horizon == "Short-Term (2-8W)":
-            b_p, h_p = round(float(row_meta.get("52W High", ltp)) * 0.98, 2), round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)), 2)
-            s_p, t_p = round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)) * 0.98, 2), round(ltp * 1.12, 2)
-        else:
-            b_p, h_p = round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)), 2), round(float(row_meta.get(f"Daily SMA{lt_sma}", ltp)), 2)
-            s_p, t_p = round(float(row_meta.get(f"Daily SMA{lt_sma}", ltp)) * 0.97, 2), round(ltp * 1.25, 2)
+        day_chg = float(row_meta.get("Day Chg %", 0))
+        rvol_v = float(row_meta.get("RVOL", 1.0))
+        rsi_v = float(row_meta.get("RSI (14)", 50.0))
+        pdh_v = float(row_meta.get("PDH", ltp * 1.01))
+        pdl_v = float(row_meta.get("PDL", ltp * 0.99))
 
-        add_lvl(b_p, f"BUY ₹{b_p}", "#00ff88", "solid", 1.8, force_show=True)
-        add_lvl(h_p, f"HOLD ₹{h_p}", "#facc15", "dashdot", 1.5, force_show=True)
-        add_lvl(s_p, f"SL ₹{s_p}", "#ff4d4d", "dash", 1.8, force_show=True)
-        add_lvl(t_p, f"TGT ₹{t_p}", "#38bdf8", "dot", 1.8, force_show=True)
+        # Detect Sideways / Choppy Regime (No Trade Zone)
+        is_sideways = (abs(day_chg) < 0.65 and rvol_v < 1.15) or (46.0 <= rsi_v <= 54.0 and abs(day_chg) < 0.8)
+
+        if is_sideways:
+            bo_buy = round(max(pdh_v, ltp * 1.008), 2)
+            bo_short = round(min(pdl_v, ltp * 0.992), 2)
+            add_lvl(ltp, f"SIDEWAYS (NO TRADE) ₹{round(ltp, 2)}", "#94a3b8", "dot", 1.6, force_show=True)
+            add_lvl(bo_buy, f"BUY ONLY > ₹{bo_buy}", "#00ff88", "dash", 1.5, force_show=True)
+            add_lvl(bo_short, f"SHORT ONLY < ₹{bo_short}", "#fb923c", "dash", 1.5, force_show=True)
+        else:
+            is_bull = day_chg >= 0
+            if level_horizon == "Scalping":
+                b_p, h_p, s_p, t_p = round(ltp, 2), round(vwap_v, 2), round(ltp * (0.995 if is_bull else 1.005), 2), round(ltp * (1.008 if is_bull else 0.992), 2)
+            elif level_horizon == "Intraday":
+                b_p, h_p = round(pdh_v if is_bull else pdl_v, 2), round(vwap_v, 2)
+                s_p, t_p = round(float(row_meta.get("Suggested SL", ltp * 0.995)), 2), round(ltp + (1.5 * atr_rs if is_bull else -1.5 * atr_rs), 2)
+            elif level_horizon == "Swing (3-15D)":
+                b_p, h_p = round(float(row_meta.get(f"Daily EMA{med_ema}", ltp)), 2), round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)), 2)
+                s_p, t_p = round(ltp - (1.5 * atr_rs if is_bull else -1.5 * atr_rs), 2), round(ltp + (3.0 * atr_rs if is_bull else -3.0 * atr_rs), 2)
+            elif level_horizon == "Short-Term (2-8W)":
+                b_p, h_p = round(float(row_meta.get("52W High", ltp)) * 0.98, 2), round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)), 2)
+                s_p, t_p = round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)) * 0.98, 2), round(ltp * 1.12, 2)
+            else:
+                b_p, h_p = round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)), 2), round(float(row_meta.get(f"Daily SMA{lt_sma}", ltp)), 2)
+                s_p, t_p = round(float(row_meta.get(f"Daily SMA{lt_sma}", ltp)) * 0.97, 2), round(ltp * 1.25, 2)
+
+            entry_tag = "BUY" if is_bull else "SHORT"
+            add_lvl(b_p, f"{entry_tag} ₹{b_p}", "#00ff88" if is_bull else "#fb923c", "solid", 1.8, force_show=True)
+            add_lvl(h_p, f"HOLD ₹{h_p}", "#facc15", "dashdot", 1.5, force_show=True)
+            add_lvl(s_p, f"SL ₹{s_p}", "#ff4d4d", "dash", 1.8, force_show=True)
+            add_lvl(t_p, f"TGT ₹{t_p}", "#38bdf8", "dot", 1.8, force_show=True)
 
         raw_lines.sort(key=lambda x: x["price"], reverse=True)
     merged = []
@@ -836,11 +853,11 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
     fig.update_xaxes(gridcolor="rgba(148,163,184,0.12)", row=1, col=1)
 
     if show_rsi:
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["RSI14"], mode="lines", line=dict(color="#c084fc", width=1.6), name="RSI (14)"), row=2, col=1)
-        fig.add_hline(y=70, line_dash="dash", line_color="red", row=2, col=1)
-        fig.add_shape(type="line", x0=0, x1=1, xref="paper", y0=50, y1=50, yref="y2", line=dict(color="#facc15", width=1.2, dash="dot"))
-        fig.add_hline(y=30, line_dash="dash", line_color="green", row=2, col=1)
-        fig.update_yaxes(range=[0, 100], tickvals=[30, 50, 70], row=2, col=1)
+        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["RSI14"], mode="lines", line=dict(color="#c084fc", width=1.8), name="RSI (14)"), row=2, col=1)
+        fig.add_hline(y=70, line_dash="dash", line_color="#ef4444", line_width=1.2, row=2, col=1)
+        fig.add_hline(y=50, line_dash="dot", line_color="#facc15", line_width=1.3, row=2, col=1)
+        fig.add_hline(y=30, line_dash="dash", line_color="#22c55e", line_width=1.2, row=2, col=1)
+        fig.update_yaxes(title_text="RSI", range=[0, 100], tickvals=[30, 50, 70], gridcolor="rgba(148,163,184,0.12)", row=2, col=1)
 
     fig.update_layout(
         title=dict(text=f"{label_name} — {level_horizon} ({zoom_window})", y=0.97),
