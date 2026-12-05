@@ -857,7 +857,18 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         fig.add_hline(y=30, line_dash="dash", line_color="#22c55e", line_width=1.2, row=2, col=1)
         fig.update_yaxes(title_text="RSI", range=[0, 100], tickvals=[30, 50, 70], gridcolor="rgba(148,163,184,0.12)", row=2, col=1)
 
-    fig.update_xaxes(type="category", nticks=10, gridcolor="rgba(148,163,184,0.12)")
+    if timeframe_mode == "Intraday (Custom Tick)":
+        tick_idx = [i for i, lbl in enumerate(plot_df.index) if lbl.endswith(":00") or lbl.endswith(":30") or i == len(plot_df) - 1]
+    else:
+        seen_months = set()
+        tick_idx = []
+        for i, lbl in enumerate(plot_df.index):
+            m_key = lbl[3:]  # e.g., "Jun 26", "Jul 26"
+            if m_key not in seen_months:
+                seen_months.add(m_key)
+                tick_idx.append(i)
+    fig.update_xaxes(type="category", tickmode="array", tickvals=tick_idx, ticktext=[plot_df.index[i] for i in tick_idx], gridcolor="rgba(148,163,184,0.12)")
+
     fig.update_layout(
         title=dict(text=f"{label_name} — {level_horizon} ({zoom_window})", y=0.97),
         xaxis_rangeslider_visible=False,
