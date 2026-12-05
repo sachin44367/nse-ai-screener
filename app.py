@@ -878,7 +878,7 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         title=dict(text=f"{label_name} — {level_horizon} ({zoom_window})", y=0.97),
         xaxis_rangeslider_visible=False,
         xaxis2_rangeslider_visible=False,
-        bargap=0.40,
+        bargap=0.80,
         hovermode="closest",
         height=680 if show_rsi else 560,
         margin=dict(l=55, r=220, t=85, b=40),
