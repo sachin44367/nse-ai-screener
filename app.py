@@ -787,14 +787,15 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
             merged.append(item)
 
         for m in merged:
-        try:
-            y_val = float(m["price"])
-            if not np.isfinite(y_val):
+            try:
+                y_val = float(m["price"])
+                if not np.isfinite(y_val):
+                    continue
+                fig.add_hline(y=y_val, line_dash=m["dash"], line_color=m["color"], line_width=m["width"], row=1, col=1)
+                fig.add_annotation(x=1.005, xref="paper", y=y_val, yref="y1", text=m["tag"], showarrow=False, xanchor="left", yanchor="middle", font=dict(size=10, color=m["color"]), bgcolor="rgba(15, 23, 42, 0.92)", bordercolor=m["color"], borderwidth=1, borderpad=2)
+            except Exception:
                 continue
-            fig.add_hline(y=y_val, line_dash=m["dash"], line_color=m["color"], line_width=m["width"], row=1, col=1)
-            fig.add_annotation(x=1.005, xref="paper", y=y_val, yref="y1", text=m["tag"], showarrow=False, xanchor="left", yanchor="middle", font=dict(size=10, color=m["color"]), bgcolor="rgba(15, 23, 42, 0.92)", bordercolor=m["color"], borderwidth=1, borderpad=2)
-        except Exception:
-            continue
+
 
     all_y = [vis_low, vis_high] + [m["price"] for m in merged if not pd.isna(m["price"])]
     final_y_min = min(all_y) - (0.12 * vis_span)
