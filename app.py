@@ -777,29 +777,61 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         add_lvl(s_p, f"SL ₹{s_p}", "#ff4d4d", "dash", 1.8, force_show=True)
         add_lvl(t_p, f"TGT ₹{t_p}", "#38bdf8", "dot", 1.8, force_show=True)
 
-    raw_lines.sort(key=lambda x: x["price"], reverse=True)
+        raw_lines.sort(key=lambda x: x["price"], reverse=True)
     merged = []
     for item in raw_lines:
-        if merged and abs(merged[-1]["price"] - item["price"]) / max(item["price"], 1) < 0.004:
+        if merged and abs(merged[-1]["price"] - item["price"]) / max(item["price"], 1) < 0.006:
             if item["tag"] not in merged[-1]["tag"]:
-                merged[-1]["tag"] += f" / {item['tag']}"
+                merged[-1]["tag"] += f" | {item['tag']}"
         else:
             merged.append(item)
 
-        for m in merged:
-            try:
-                y_val = float(m["price"])
-                if not np.isfinite(y_val):
-                    continue
-                fig.add_hline(y=y_val, line_dash=m["dash"], line_color=m["color"], line_width=m["width"], row=1, col=1)
-                fig.add_annotation(x=1.005, xref="paper", y=y_val, yref="y1", text=m["tag"], showarrow=False, xanchor="left", yanchor="middle", font=dict(size=10, color=m["color"]), bgcolor="rgba(15, 23, 42, 0.92)", bordercolor=m["color"], borderwidth=1, borderpad=2)
-            except Exception:
-                continue
-
-
-    all_y = [vis_low, vis_high] + [m["price"] for m in merged if not pd.isna(m["price"])]
+    all_y = [vis_low, vis_high] + [m["price"] for m in merged if m["price"] is not None and np.isfinite(float(m["price"]))]
     final_y_min = min(all_y) - (0.12 * vis_span)
     final_y_max = max(all_y) + (0.12 * vis_span)
+    total_y_range = max(final_y_max - final_y_min, 1.0)
+
+    # Vertical repulsion: guarantees at least 3.6% chart height gap between adjacent pills
+    min_gap = total_y_range * 0.036
+    placed_y = []
+    hover_x, hover_y, hover_texts, hover_colors = [], [], [], []
+    last_x = plot_df.index[-1]
+
+    for m in merged:
+        try:
+            y_val = float(m["price"])
+            if not np.isfinite(y_val):
+                continue
+            disp_y = y_val
+            for prev_y in placed_y:
+                if abs(prev_y - disp_y) < min_gap:
+                    disp_y = prev_y - min_gap
+            placed_y.append(disp_y)
+
+            short_tag = m["tag"] if len(m["tag"]) <= 28 else m["tag"][:25] + "..."
+            fig.add_hline(y=y_val, line_dash=m["dash"], line_color=m["color"], line_width=m["width"], row=1, col=1)
+            fig.add_annotation(
+                x=1.005, xref="paper", y=disp_y, yref="y1",
+                text=short_tag, hovertext=f"<b>Exact Level: ₹{y_val}</b><br>{m['tag']}",
+                showarrow=False, xanchor="left", yanchor="middle",
+                font=dict(size=10, color=m["color"]),
+                bgcolor="rgba(15, 23, 42, 0.94)", bordercolor=m["color"], borderwidth=1, borderpad=2
+            )
+            hover_x.append(last_x)
+            hover_y.append(y_val)
+            hover_texts.append(f"<b>₹{y_val}</b> — {m['tag']}")
+            hover_colors.append(m["color"])
+        except Exception:
+            continue
+
+    # Interactive Hover Glow Markers on the right edge of candles
+    if hover_x:
+        fig.add_trace(go.Scatter(
+            x=hover_x, y=hover_y, mode="markers",
+            marker=dict(size=9, color=hover_colors, line=dict(width=1.5, color="white"), opacity=0.85),
+            text=hover_texts, hoverinfo="text", showlegend=False
+        ), row=1, col=1)
+
     fig.update_yaxes(range=[final_y_min, final_y_max], gridcolor="rgba(148,163,184,0.12)", row=1, col=1)
     fig.update_xaxes(gridcolor="rgba(148,163,184,0.12)", row=1, col=1)
 
@@ -811,8 +843,9 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
     fig.update_layout(
         title=dict(text=f"{label_name} — {level_horizon} ({zoom_window})", y=0.97),
         xaxis_rangeslider_visible=False,
+        hovermode="closest",
         height=680 if show_rsi else 560,
-        margin=dict(l=55, r=230, t=85, b=40),
+        margin=dict(l=55, r=220, t=85, b=40),
         template="plotly_dark",
         legend=dict(orientation="h", yanchor="bottom", y=1.03, xanchor="left", x=0)
     )
