@@ -547,6 +547,39 @@ def evaluate_active_position(pos, row, fast_ema):
         "Smart Trailing SL": suggested_sl, "Orig Target": target,
         "Revised Target": revised_target, "Guardian Verdict": action
     }
+
+def add_chart_indicators(df, show_bb=True, show_st=True):
+    if show_bb:
+        mid = df["Close"].rolling(20).mean()
+        std = df["Close"].rolling(20).std()
+        df["BB_UPPER"] = mid + 2 * std
+        df["BB_LOWER"] = mid - 2 * std
+
+    if show_st:
+        hl2 = (df["High"] + df["Low"]) / 2
+        tr = pd.concat([
+            df["High"] - df["Low"],
+            (df["High"] - df["Close"].shift()).abs(),
+            (df["Low"] - df["Close"].shift()).abs()
+        ], axis=1).max(axis=1)
+        atr = tr.rolling(10).mean()
+        upper = hl2 + 3 * atr
+        lower = hl2 - 3 * atr
+        st_line = [np.nan] * len(df)
+        trend = 1
+        for i in range(1, len(df)):
+            if pd.isna(atr.iloc[i]):
+                continue
+            if df["Close"].iloc[i] > upper.iloc[i - 1]:
+                trend = 1
+            elif df["Close"].iloc[i] < lower.iloc[i - 1]:
+                trend = -1
+            st_line[i] = lower.iloc[i] if trend == 1 else upper.iloc[i]
+        df["SUPERTREND"] = st_line
+
+    df["RSI14"] = compute_rsi(df["Close"], 14)
+    return df
+
 def compute_liquidity_and_swings(ticker, d_swing=10, w_swing=20, m_swing=63):
     df_1y = yf.download(ticker, period="1y", interval="1d", progress=False)
     if isinstance(df_1y.columns, pd.MultiIndex):
