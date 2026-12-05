@@ -692,6 +692,9 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
             plot_df = df.iloc[-250:].copy()
         else:
             plot_df = df.iloc[-130:].copy()
+    fmt_str = "%H:%M" if timeframe_mode == "Intraday (Custom Tick)" else "%d %b %y"
+    if hasattr(plot_df.index, "strftime"):
+        plot_df.index = plot_df.index.strftime(fmt_str)
 
     rows_cnt = 2 if show_rsi else 1
     heights = [0.72, 0.28] if show_rsi else [1.0]
@@ -856,7 +859,9 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         fig.add_hline(y=50, line_dash="dot", line_color="#facc15", line_width=1.3, row=2, col=1)
         fig.add_hline(y=30, line_dash="dash", line_color="#22c55e", line_width=1.2, row=2, col=1)
         fig.update_yaxes(title_text="RSI", range=[0, 100], tickvals=[30, 50, 70], gridcolor="rgba(148,163,184,0.12)", row=2, col=1)
-
+    fmt_str = "%H:%M" if timeframe_mode == "Intraday (Custom Tick)" else "%d %b %y"
+    if hasattr(plot_df.index, "strftime"):
+        plot_df.index = plot_df.index.strftime(fmt_str)
     if timeframe_mode == "Intraday (Custom Tick)":
         tick_idx = [i for i, lbl in enumerate(plot_df.index) if lbl.endswith(":00") or lbl.endswith(":30") or i == len(plot_df) - 1]
     else:
