@@ -547,15 +547,13 @@ def evaluate_active_position(pos, row, fast_ema):
         "Smart Trailing SL": suggested_sl, "Orig Target": target,
         "Revised Target": revised_target, "Guardian Verdict": action
     }
-def compute_liquidity_and_swings(ticker):
-    """Computes Daily OHLC, Daily/Weekly/Monthly Swing Highs & Lows, and High-Liquidity Volume Zones."""
+def compute_liquidity_and_swings(ticker, d_swing=10, w_swing=20, m_swing=63):
     df_1y = yf.download(ticker, period="1y", interval="1d", progress=False)
     if isinstance(df_1y.columns, pd.MultiIndex):
         df_1y.columns = df_1y.columns.get_level_values(0)
     if len(df_1y) < 30:
         return None
 
-    # Previous Completed Day OHLC
     prev = df_1y.iloc[-2]
     ohlc = {
         "PDO": round(float(prev["Open"]), 2),
@@ -564,17 +562,19 @@ def compute_liquidity_and_swings(ticker):
         "PDC": round(float(prev["Close"]), 2)
     }
 
-    # Daily (10D), Weekly (4W / 20D), Monthly (3M / 63D) Swing Highs & Lows
+    d_len = min(int(d_swing), len(df_1y) - 1)
+    w_len = min(int(w_swing), len(df_1y) - 1)
+    m_len = min(int(m_swing), len(df_1y) - 1)
+
     swings = {
-        "D_SH": round(float(df_1y["High"].iloc[-11:-1].max()), 2),
-        "D_SL": round(float(df_1y["Low"].iloc[-11:-1].min()), 2),
-        "W_SH": round(float(df_1y["High"].iloc[-21:-1].max()), 2),
-        "W_SL": round(float(df_1y["Low"].iloc[-21:-1].min()), 2),
-        "M_SH": round(float(df_1y["High"].iloc[-64:-1].max()), 2),
-        "M_SL": round(float(df_1y["Low"].iloc[-64:-1].min()), 2)
+        "D_SH": round(float(df_1y["High"].iloc[-(d_len + 1):-1].max()), 2),
+        "D_SL": round(float(df_1y["Low"].iloc[-(d_len + 1):-1].min()), 2),
+        "W_SH": round(float(df_1y["High"].iloc[-(w_len + 1):-1].max()), 2),
+        "W_SL": round(float(df_1y["Low"].iloc[-(w_len + 1):-1].min()), 2),
+        "M_SH": round(float(df_1y["High"].iloc[-(m_len + 1):-1].max()), 2),
+        "M_SL": round(float(df_1y["Low"].iloc[-(m_len + 1):-1].min()), 2)
     }
 
-    # Institutional Volume Profile High-Liquidity Zone (60-Day POC + Value Area)
     vp_df = df_1y.iloc[-60:].copy()
     p_min, p_max = float(vp_df["Low"].min()), float(vp_df["High"].max())
     bins = np.linspace(p_min, p_max, 25)
@@ -589,52 +589,32 @@ def compute_liquidity_and_swings(ticker):
     high_vol_bins = np.where(vol_by_bin >= vol_by_bin.max() * 0.65)[0]
     liq_low = round(float(bins[high_vol_bins.min()]), 2)
     liq_high = round(float(bins[high_vol_bins.max() + 1]), 2)
-
     return {"ohlc": ohlc, "swings": swings, "poc": poc_price, "liq_low": liq_low, "liq_high": liq_high}
-def add_chart_indicators(df, show_bb=True, show_st=True):
-    if show_bb:
-        mid = df["Close"].rolling(20).mean()
-        std = df["Close"].rolling(20).std()
-        df["BB_UPPER"] = mid + 2 * std
-        df["BB_LOWER"] = mid - 2 * std
-
-    if show_st:
-        hl2 = (df["High"] + df["Low"]) / 2
-        tr = pd.concat([
-            df["High"] - df["Low"],
-            (df["High"] - df["Close"].shift()).abs(),
-            (df["Low"] - df["Close"].shift()).abs()
-        ], axis=1).max(axis=1)
-        atr = tr.rolling(10).mean()
-        upper = hl2 + 3 * atr
-        lower = hl2 - 3 * atr
-        st_line = [np.nan] * len(df)
-        trend = 1
-        for i in range(1, len(df)):
-            if pd.isna(atr.iloc[i]):
-                continue
-            if df["Close"].iloc[i] > upper.iloc[i - 1]:
-                trend = 1
-            elif df["Close"].iloc[i] < lower.iloc[i - 1]:
-                trend = -1
-            st_line[i] = lower.iloc[i] if trend == 1 else upper.iloc[i]
-        df["SUPERTREND"] = st_line
-
-    df["RSI14"] = compute_rsi(df["Close"], 14)
-    return df
 
 def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, med_ema, slow_ema, lt_sma, row_meta=None, pos_overlay=None):
     from plotly.subplots import make_subplots
 
+    # Row 1: Indicator & Overlay Toggles
     c1, c2, c3, c4, c5, c6 = st.columns(6)
     show_bb = c1.checkbox("Bollinger (20,2)", value=True, key=f"bb_{label_name}_{timeframe_mode}")
     show_st = c2.checkbox("Supertrend", value=True, key=f"st_{label_name}_{timeframe_mode}")
     show_rsi = c3.checkbox("RSI (14)", value=True, key=f"rsi_{label_name}_{timeframe_mode}")
-    show_ohlc = c4.checkbox("Daily OHLC", value=True, key=f"ohlc_{label_name}_{timeframe_mode}")
+    show_ohlc = c4.checkbox("Prev Day OHLC", value=True, key=f"ohlc_{label_name}_{timeframe_mode}")
     show_liq = c5.checkbox("Liquidity & Swings", value=True, key=f"liq_{label_name}_{timeframe_mode}")
     level_horizon = c6.selectbox("Action Levels", ["Intraday", "Scalping", "Swing (3-15D)", "Short-Term (2-8W)", "Long-Term (6M-3Y)"], key=f"lvl_{label_name}_{timeframe_mode}")
 
-    struct_data = compute_liquidity_and_swings(ticker)
+    # Row 2: Custom Swing Lookbacks & Time Zoom Window
+    z1, z2, z3, z4 = st.columns(4)
+    zoom_window = z1.selectbox(
+        "Zoom Time Window",
+        ["Full Session / Range", "Last 1 Hr", "Last 2 Hrs", "Last 4 Hrs"] if timeframe_mode == "Intraday (Custom Tick)" else ["Last 6 Months (130D)", "Last 1 Month (22D)", "Last 3 Months (65D)", "Full 1 Year (250D)"],
+        key=f"zoom_{label_name}_{timeframe_mode}"
+    )
+    d_swing = z2.number_input("Short Swing (Days)", min_value=3, max_value=30, value=10, step=1, key=f"dsw_{label_name}_{timeframe_mode}")
+    w_swing = z3.number_input("Med Swing (Days/Wks)", min_value=10, max_value=60, value=20, step=5, key=f"wsw_{label_name}_{timeframe_mode}")
+    m_swing = z4.number_input("Major Swing (Days/Mos)", min_value=30, max_value=250, value=63, step=7, key=f"msw_{label_name}_{timeframe_mode}")
+
+    struct_data = compute_liquidity_and_swings(ticker, d_swing, w_swing, m_swing)
 
     if timeframe_mode == "Intraday (Custom Tick)":
         df = yf.download(ticker, period=get_period_for_interval(interval), interval=interval, progress=False)
@@ -652,6 +632,15 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         plot_df["EMA_A"] = plot_df["Close"].ewm(span=fast_ema, adjust=False).mean()
         plot_df["EMA_B"] = plot_df["Close"].ewm(span=med_ema, adjust=False).mean()
         name_a, name_b = f"EMA {fast_ema}", f"EMA {med_ema}"
+
+        # Apply Intraday Time Zoom (Last 1 Hr, 2 Hrs, 4 Hrs)
+        mins_per_bar = {"1m": 1, "2m": 2, "5m": 5, "15m": 15, "30m": 30, "60m": 60}.get(interval, 5)
+        if zoom_window == "Last 1 Hr":
+            plot_df = plot_df.iloc[-max(int(60 / mins_per_bar), 3):]
+        elif zoom_window == "Last 2 Hrs":
+            plot_df = plot_df.iloc[-max(int(120 / mins_per_bar), 4):]
+        elif zoom_window == "Last 4 Hrs":
+            plot_df = plot_df.iloc[-max(int(240 / mins_per_bar), 6):]
     else:
         df = yf.download(ticker, period="1y", interval="1d", progress=False)
         if isinstance(df.columns, pd.MultiIndex):
@@ -659,56 +648,77 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         df = add_chart_indicators(df, show_bb, show_st)
         df["EMA_A"] = df["Close"].ewm(span=med_ema, adjust=False).mean()
         df["EMA_B"] = df["Close"].ewm(span=slow_ema, adjust=False).mean()
-        plot_df = df.iloc[-130:].copy()
         has_vwap = False
         name_a, name_b = f"EMA {med_ema}", f"EMA {slow_ema}"
 
+        if zoom_window == "Last 1 Month (22D)":
+            plot_df = df.iloc[-22:].copy()
+        elif zoom_window == "Last 3 Months (65D)":
+            plot_df = df.iloc[-65:].copy()
+        elif zoom_window == "Full 1 Year (250D)":
+            plot_df = df.iloc[-250:].copy()
+        else:
+            plot_df = df.iloc[-130:].copy()
+
     rows_cnt = 1 + int(show_rsi)
     heights = [0.74, 0.26] if show_rsi else [1.0]
-    fig = make_subplots(rows=rows_cnt, cols=1, shared_xaxes=True, vertical_spacing=0.04, row_heights=heights)
+    fig = make_subplots(rows=rows_cnt, cols=1, shared_xaxes=True, vertical_spacing=0.05, row_heights=heights)
 
-    fig.add_trace(go.Candlestick(x=plot_df.index, open=plot_df["Open"], high=plot_df["High"], low=plot_df["Low"], close=plot_df["Close"], name="Price"), row=1, col=1)
+    fig.add_trace(go.Candlestick(
+        x=plot_df.index, open=plot_df["Open"], high=plot_df["High"],
+        low=plot_df["Low"], close=plot_df["Close"], name="Price",
+        increasing_line_color="#00e676", decreasing_line_color="#ff5252"
+    ), row=1, col=1)
     if has_vwap:
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["VWAP"], mode="lines", line=dict(color="orange", width=2), name="VWAP"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["EMA_A"], mode="lines", line=dict(color="#00ff88", width=1.4), name=name_a), row=1, col=1)
-    fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["EMA_B"], mode="lines", line=dict(color="#38bdf8", width=1.4, dash="dot"), name=name_b), row=1, col=1)
+        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["VWAP"], mode="lines", line=dict(color="#ffa726", width=2.2), name="VWAP"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["EMA_A"], mode="lines", line=dict(color="#00ff88", width=1.6), name=name_a), row=1, col=1)
+    fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["EMA_B"], mode="lines", line=dict(color="#38bdf8", width=1.6, dash="dot"), name=name_b), row=1, col=1)
 
     if show_bb and "BB_UPPER" in plot_df:
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["BB_UPPER"], mode="lines", line=dict(color="rgba(168,85,247,0.65)", width=1.1), name="BB Upper"), row=1, col=1)
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["BB_LOWER"], mode="lines", line=dict(color="rgba(168,85,247,0.65)", width=1.1), fill="tonexty", fillcolor="rgba(168,85,247,0.06)", name="BB Lower"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["BB_UPPER"], mode="lines", line=dict(color="rgba(192,132,252,0.75)", width=1.2), name="BB Upper"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["BB_LOWER"], mode="lines", line=dict(color="rgba(192,132,252,0.75)", width=1.2), fill="tonexty", fillcolor="rgba(192,132,252,0.07)", name="BB Lower"), row=1, col=1)
     if show_st and "SUPERTREND" in plot_df:
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["SUPERTREND"], mode="lines", line=dict(color="#facc15", width=1.6), name="Supertrend"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["SUPERTREND"], mode="lines", line=dict(color="#facc15", width=1.8), name="Supertrend"), row=1, col=1)
 
-    # Queue all horizontal levels and merge close prices so ZERO text ever overlaps
+    # Smart Y-Axis Range Anchor (prevents far-away swing lines from squashing intraday candles)
+    vis_low = float(plot_df["Low"].min())
+    vis_high = float(plot_df["High"].max())
+    vis_span = max(vis_high - vis_low, vis_high * 0.008)
+    y_min_bound = vis_low - (0.35 * vis_span)
+    y_max_bound = vis_high + (0.35 * vis_span)
+
     raw_lines = []
 
-    def add_lvl(price, tag, color, dash, width=1.3):
+    def add_lvl(price, tag, color, dash, width=1.3, force_show=False):
         if price is None or pd.isna(price):
             return
-        raw_lines.append({"price": round(float(price), 2), "tag": tag, "color": color, "dash": dash, "width": width})
+        val = round(float(price), 2)
+        if force_show or (y_min_bound * 0.985 <= val <= y_max_bound * 1.015):
+            raw_lines.append({"price": val, "tag": tag, "color": color, "dash": dash, "width": width})
 
     if show_ohlc and struct_data:
         o = struct_data["ohlc"]
-        add_lvl(o["PDH"], f"PDH {o['PDH']}", "#22c55e", "dash", 1.2)
-        add_lvl(o["PDL"], f"PDL {o['PDL']}", "#ef4444", "dash", 1.2)
-        add_lvl(o["PDC"], f"PDC {o['PDC']}", "#94a3b8", "dot", 1.0)
+        add_lvl(o["PDH"], f"PDH (1D) {o['PDH']}", "#22c55e", "dash", 1.3)
+        add_lvl(o["PDL"], f"PDL (1D) {o['PDL']}", "#ef4444", "dash", 1.3)
+        add_lvl(o["PDC"], f"PDC (1D) {o['PDC']}", "#94a3b8", "dot", 1.1)
 
     if show_liq and struct_data:
         s = struct_data["swings"]
-        fig.add_hrect(y0=struct_data["liq_low"], y1=struct_data["liq_high"], fillcolor="rgba(56, 189, 248, 0.12)", line_width=0, row=1, col=1)
-        add_lvl(struct_data["poc"], f"POC {struct_data['poc']}", "#38bdf8", "dashdot", 1.4)
-        add_lvl(s["D_SH"], f"D-Hi {s['D_SH']}", "#86efac", "dot", 1.1)
-        add_lvl(s["D_SL"], f"D-Lo {s['D_SL']}", "#fca5a5", "dot", 1.1)
+        if struct_data["liq_high"] >= y_min_bound and struct_data["liq_low"] <= y_max_bound:
+            fig.add_hrect(y0=max(struct_data["liq_low"], y_min_bound), y1=min(struct_data["liq_high"], y_max_bound), fillcolor="rgba(56, 189, 248, 0.12)", line_width=0, row=1, col=1)
+        add_lvl(struct_data["poc"], f"POC (60D) {struct_data['poc']}", "#38bdf8", "dashdot", 1.4)
+        add_lvl(s["D_SH"], f"{d_swing}D-Hi {s['D_SH']}", "#86efac", "dot", 1.2)
+        add_lvl(s["D_SL"], f"{d_swing}D-Lo {s['D_SL']}", "#fca5a5", "dot", 1.2)
         if timeframe_mode != "Intraday (Custom Tick)":
-            add_lvl(s["W_SH"], f"W-Hi {s['W_SH']}", "#4ade80", "dash", 1.2)
-            add_lvl(s["W_SL"], f"W-Lo {s['W_SL']}", "#f87171", "dash", 1.2)
-            add_lvl(s["M_SH"], f"M-Hi {s['M_SH']}", "#16a34a", 1.4)
-            add_lvl(s["M_SL"], f"M-Lo {s['M_SL']}", "#dc2626", 1.4)
+            add_lvl(s["W_SH"], f"{w_swing}D-Hi {s['W_SH']}", "#4ade80", "dash", 1.3)
+            add_lvl(s["W_SL"], f"{w_swing}D-Lo {s['W_SL']}", "#f87171", "dash", 1.3)
+            add_lvl(s["M_SH"], f"{m_swing}D-Hi {s['M_SH']}", "#16a34a", 1.5)
+            add_lvl(s["M_SL"], f"{m_swing}D-Lo {s['M_SL']}", "#dc2626", 1.5)
 
     if pos_overlay:
-        add_lvl(pos_overlay["Entry"], f"ENTRY ₹{pos_overlay['Entry']}", "#38bdf8", "solid", 2.0)
-        add_lvl(pos_overlay["Smart Trailing SL"], f"SL ₹{pos_overlay['Smart Trailing SL']}", "#ff4d4d", "dash", 2.0)
-        add_lvl(pos_overlay["Revised Target"], f"TGT ₹{pos_overlay['Revised Target']}", "#00ff88", "dot", 2.0)
+        add_lvl(pos_overlay["Entry"], f"ENTRY ₹{pos_overlay['Entry']}", "#38bdf8", "solid", 2.0, force_show=True)
+        add_lvl(pos_overlay["Smart Trailing SL"], f"SL ₹{pos_overlay['Smart Trailing SL']}", "#ff4d4d", "dash", 2.0, force_show=True)
+        add_lvl(pos_overlay["Revised Target"], f"TGT ₹{pos_overlay['Revised Target']}", "#00ff88", "dot", 2.0, force_show=True)
     elif row_meta is not None:
         ltp = float(row_meta.get("LTP", plot_df["Close"].iloc[-1]))
         atr_rs = float(row_meta.get("ATR Rs", ltp * 0.015))
@@ -729,36 +739,44 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
             b_p, h_p = round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)), 2), round(float(row_meta.get(f"Daily SMA{lt_sma}", ltp)), 2)
             s_p, t_p = round(float(row_meta.get(f"Daily SMA{lt_sma}", ltp)) * 0.97, 2), round(ltp * 1.25, 2)
 
-        add_lvl(b_p, f"BUY ₹{b_p}", "#00ff88", "solid", 1.8)
-        add_lvl(h_p, f"HOLD ₹{h_p}", "#facc15", "dashdot", 1.5)
-        add_lvl(s_p, f"SL ₹{s_p}", "#ff4d4d", "dash", 1.8)
-        add_lvl(t_p, f"TGT ₹{t_p}", "#38bdf8", "dot", 1.8)
+        add_lvl(b_p, f"BUY ₹{b_p}", "#00ff88", "solid", 1.8, force_show=True)
+        add_lvl(h_p, f"HOLD ₹{h_p}", "#facc15", "dashdot", 1.5, force_show=True)
+        add_lvl(s_p, f"SL ₹{s_p}", "#ff4d4d", "dash", 1.8, force_show=True)
+        add_lvl(t_p, f"TGT ₹{t_p}", "#38bdf8", "dot", 1.8, force_show=True)
 
-    # Merge lines within 0.8% of each other into one pill outside the right margin
     raw_lines.sort(key=lambda x: x["price"], reverse=True)
     merged = []
     for item in raw_lines:
-        if merged and abs(merged[-1]["price"] - item["price"]) / max(item["price"], 1) < 0.008:
+        if merged and abs(merged[-1]["price"] - item["price"]) / max(item["price"], 1) < 0.004:
             if item["tag"] not in merged[-1]["tag"]:
                 merged[-1]["tag"] += f" / {item['tag']}"
         else:
             merged.append(item)
+
     for m in merged:
+        if m["price"] is None or pd.isna(m["price"]):
+            continue
         fig.add_hline(y=float(m["price"]), line_dash=m["dash"], line_color=m["color"], line_width=m["width"], row=1, col=1)
-        fig.add_annotation(x=1.005, xref="paper", y=float(m["price"]), yref="y1", text=m["tag"], showarrow=False, xanchor="left", yanchor="middle", font=dict(size=10, color=m["color"]), bgcolor="rgba(15, 23, 42, 0.88)", bordercolor=m["color"], borderwidth=1, borderpad=2)
+        fig.add_annotation(x=1.005, xref="paper", y=float(m["price"]), yref="y1", text=m["tag"], showarrow=False, xanchor="left", yanchor="middle", font=dict(size=10, color=m["color"]), bgcolor="rgba(15, 23, 42, 0.92)", bordercolor=m["color"], borderwidth=1, borderpad=2)
+
+    all_y = [vis_low, vis_high] + [m["price"] for m in merged if not pd.isna(m["price"])]
+    final_y_min = min(all_y) - (0.12 * vis_span)
+    final_y_max = max(all_y) + (0.12 * vis_span)
+    fig.update_yaxes(range=[final_y_min, final_y_max], gridcolor="rgba(148,163,184,0.12)", row=1, col=1)
+    fig.update_xaxes(gridcolor="rgba(148,163,184,0.12)", row=1, col=1)
 
     if show_rsi:
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["RSI14"], mode="lines", line=dict(color="#c084fc", width=1.5), name="RSI (14)"), row=2, col=1)
+        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["RSI14"], mode="lines", line=dict(color="#c084fc", width=1.6), name="RSI (14)"), row=2, col=1)
         fig.add_hline(y=70, line_dash="dash", line_color="red", row=2, col=1)
         fig.add_hline(y=30, line_dash="dash", line_color="green", row=2, col=1)
 
     fig.update_layout(
-        title=f"{label_name} — {level_horizon} Clean Margin Levels & Indicators",
+        title=dict(text=f"{label_name} — {level_horizon} ({zoom_window})", y=0.97),
         xaxis_rangeslider_visible=False,
-        height=660 if show_rsi else 540,
-        margin=dict(l=50, r=210, t=60, b=40),
+        height=680 if show_rsi else 560,
+        margin=dict(l=55, r=230, t=85, b=40),
         template="plotly_dark",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+        legend=dict(orientation="h", yanchor="bottom", y=1.03, xanchor="left", x=0)
     )
     return fig
 
@@ -1249,40 +1267,83 @@ with u_tab1:
                     except Exception as e:
                         res_text = f"⚠️ Gemini Error: `{e}`"
                     st.markdown(res_text)
-
-
 with u_tab2:
     r1, r2 = st.columns([2, 1])
     radar_horizon = r1.selectbox(
-        "Select Institutional Recommendation Category",
+        "Select Strategy & Institutional Recommendation Horizon",
         [
-            "Swing & Short-Term Positional (Strong Buy Momentum)",
+            "Intraday & Scalping Momentum (High-Beta All NSE)",
+            "Swing & Short-Term Positional (Strong Buy Consensus)",
             "Long-Term Wealth Compounders (1–3 Years Institutional Favorites)",
-            "High-Conviction Multibagger Candidates (3–5 Years Structural Themes)"
+            "High-Conviction Multibagger Candidates (3–5 Years All NSE)"
         ],
         key="radar_cat"
     )
     r2.write("")
-    if r2.button("🚀 Fetch Institutional Strong Buy Radar", type="primary", key="run_radar_btn"):
+    if r2.button("🚀 Scan All NSE Stocks & Multi-Institutional Consensus", type="primary", key="run_radar_btn"):
         if not api_key:
             st.error("Please add your Gemini API key in Streamlit Secrets or the sidebar.")
         else:
-            with st.spinner(f"Scanning live institutional upgrades & screening top NSE leaders for {radar_horizon}..."):
-                macro_news = fetch_stock_news("India NSE top brokerage strong buy stock recommendations FII DII multibagger", max_items=6)
-                top_quant = full_df.sort_values(by=["6M Ret %", "Daily Vol Ratio"], ascending=[False, False]).head(12)
-                quant_summary = top_quant[["Symbol", "Sector", "LTP", "1M Ret %", "6M Ret %", "RSI (14)", "Daily EMA50", "Daily SMA200", "Daily Vol Ratio"]].to_string(index=False)
+            with st.spinner(f"Scanning broader NSE universe (Beyond F&O) & 2026 institutional consensus for {radar_horizon}..."):
+                curr_yr = get_ist_now().year
+                macro_news = fetch_stock_news(
+                    f"NSE India stocks strong buy brokerage target upgrade FII DII {curr_yr}", max_items=8
+                )
+
+                # Broader NSE Beyond-F&O Midcap/Smallcap + High-Momentum Basket
+                beyond_fno = [
+                    "IRFC.NS", "RVNL.NS", "SUZLON.NS", "KPITTECH.NS", "TATAPOWER.NS",
+                    "MAZDOCK.NS", "COCHINSHIP.NS", "IREDA.NS", "HUDCO.NS", "NBCC.NS",
+                    "SJVN.NS", "NHPC.NS", "ZOMATO.NS", "PAYTM.NS", "POLICYBZR.NS",
+                    "JIOFIN.NS", "ADANIPOWER.NS", "TATAELXSI.NS", "DIXON.NS", "KAYNES.NS",
+                    "CDSL.NS", "BSE.NS", "ANGELONE.NS", "MCX.NS", "VBL.NS"
+                ]
+                extra_tickers = [t for t in beyond_fno if t not in full_df["Ticker"].values]
+                extra_rows = []
+                if extra_tickers:
+                    ex_d = yf.download(extra_tickers, period="6mo", interval="1d", group_by="ticker", progress=False, threads=True)
+                    for t in extra_tickers:
+                        try:
+                            d = ex_d[t].dropna(how="all")
+                            if len(d) < 60:
+                                continue
+                            ltp_e = round(float(d["Close"].iloc[-1]), 2)
+                            ema50_e = round(float(d["Close"].ewm(span=50, adjust=False).mean().iloc[-1]), 2)
+                            ret1m_e = round(((ltp_e - float(d["Close"].iloc[-22])) / float(d["Close"].iloc[-22])) * 100, 2)
+                            ret6m_e = round(((ltp_e - float(d["Close"].iloc[-120])) / float(d["Close"].iloc[-120])) * 100, 2)
+                            v_rat_e = round(float(d["Volume"].iloc[-1]) / max(float(d["Volume"].iloc[-21:-1].mean()), 1), 2)
+                            extra_rows.append({
+                                "Symbol": t.replace(".NS", ""), "Sector": "NSE Mid/SmallCap",
+                                "LTP": ltp_e, "1M Ret %": ret1m_e, "6M Ret %": ret6m_e,
+                                "RSI (14)": round(float(compute_rsi(d["Close"], 14).iloc[-1]), 1),
+                                "Daily EMA50": ema50_e, "Daily Vol Ratio": v_rat_e
+                            })
+                        except Exception:
+                            continue
+                combined_df = pd.concat([
+                    full_df[["Symbol", "Sector", "LTP", "1M Ret %", "6M Ret %", "RSI (14)", f"Daily EMA{slow_ema}", "Daily Vol Ratio"]].rename(columns={f"Daily EMA{slow_ema}": "Daily EMA50"}),
+                    pd.DataFrame(extra_rows)
+                ], ignore_index=True)
+
+                sort_col = "Daily Vol Ratio" if "Intraday" in radar_horizon else "6M Ret %"
+                top_quant = combined_df.sort_values(by=[sort_col, "1M Ret %"], ascending=[False, False]).head(18)
+                quant_summary = top_quant.to_string(index=False)
 
                 radar_prompt = (
-                    f"You are the Chief Investment Officer (CIO) of an institutional Indian equity fund.\n"
-                    f"Screen and recommend the top 5 high-conviction NSE stocks for: **{radar_horizon}**.\n\n"
-                    f"LIVE QUANTITATIVE LEADERS FROM OUR NSE SCREENER:\n{quant_summary}\n\n"
-                    f"RECENT INSTITUTIONAL BROKERAGE & FII/DII HEADLINES:\n{macro_news}\n\n"
-                    f"For each of the Top 5 Stocks, provide a clean institutional table and breakdown with:\n"
-                    f"1. **Stock & Sector** + **Institutional Rating** (`STRONG BUY` / `ACCUMULATE`)\n"
-                    f"2. **Institutional & Fundamental Thesis:** Why FIIs, domestic mutual funds, or leading brokerages see strong upward potential (earnings growth, order book, ROE/ROCE, sector tailwinds).\n"
-                    f"3. **Technical Accumulation / Entry Zone (₹)**\n"
-                    f"4. **Thesis Invalidation / Stop-Loss (₹)**\n"
-                    f"5. **Institutional Target Price & Upside Potential (%)**"
+                    f"Current Date: {get_ist_now().strftime('%d %B %Y')} (Year {curr_yr}).\n"
+                    f"You are an Institutional Equity Research Aggregator synthesizing consensus across top domestic & global brokerages (Motilal Oswal, ICICI Direct, Jefferies, Morgan Stanley, Kotak, Axis), mutual fund holdings, and market stalwarts.\n"
+                    f"Screen and recommend the Top 6 NSE stocks (mix of F&O and Beyond-F&O Midcap/Smallcap leaders) for: **{radar_horizon}**.\n\n"
+                    f"STRICT RULES:\n"
+                    f"- Anchor ALL prices, targets, and catalysts strictly to {curr_yr} live market data below. Ignore any outdated 2023/2024 target prices.\n"
+                    f"- Do NOT attribute recommendations to a single fictional CIO; synthesize multi-institutional consensus.\n\n"
+                    f"LIVE {curr_yr} NSE TECHNICAL & VOLUME LEADERS (F&O + BEYOND-F&O):\n{quant_summary}\n\n"
+                    f"RECENT {curr_yr} INSTITUTIONAL BROKERAGE & FII/DII HEADLINES:\n{macro_news}\n\n"
+                    f"Deliver a structured Markdown table and concise breakdown for each Top 6 Stock:\n"
+                    f"1. **Stock & Segment** (F&O or Beyond-F&O) + **Multi-Institutional Consensus** (`STRONG BUY` / `ACCUMULATE`)\n"
+                    f"2. **{curr_yr} Institutional & Stalwarts Thesis:** Brokerage upgrades, FII/mutual fund accumulation, earnings/order-book visibility, and volume confirmation.\n"
+                    f"3. **Exact Entry Trigger (₹)** for {radar_horizon}\n"
+                    f"4. **Stop-Loss / Invalidation (₹)**\n"
+                    f"5. **{curr_yr} Target Price (₹) & Expected Upside (%)**"
                 )
 
                 clean_k = api_key.strip().strip('"').strip("'")
