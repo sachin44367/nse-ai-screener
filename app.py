@@ -850,8 +850,6 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         ), row=1, col=1)
 
     fig.update_yaxes(range=[final_y_min, final_y_max], gridcolor="rgba(148,163,184,0.12)", row=1, col=1)
-    fig.update_xaxes(type="category", nticks=10, gridcolor="rgba(148,163,184,0.12)")
-
     if show_rsi:
         fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["RSI14"], mode="lines", line=dict(color="#c084fc", width=1.8), name="RSI (14)"), row=2, col=1)
         fig.add_hline(y=70, line_dash="dash", line_color="#ef4444", line_width=1.2, row=2, col=1)
@@ -859,10 +857,12 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         fig.add_hline(y=30, line_dash="dash", line_color="#22c55e", line_width=1.2, row=2, col=1)
         fig.update_yaxes(title_text="RSI", range=[0, 100], tickvals=[30, 50, 70], gridcolor="rgba(148,163,184,0.12)", row=2, col=1)
 
+    fig.update_xaxes(type="category", nticks=10, gridcolor="rgba(148,163,184,0.12)")
     fig.update_layout(
         title=dict(text=f"{label_name} — {level_horizon} ({zoom_window})", y=0.97),
         xaxis_rangeslider_visible=False,
-        bargap=0.8,
+        xaxis2_rangeslider_visible=False,
+        bargap=0.40,
         hovermode="closest",
         height=680 if show_rsi else 560,
         margin=dict(l=55, r=220, t=85, b=40),
@@ -870,6 +870,7 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         legend=dict(orientation="h", yanchor="bottom", y=1.03, xanchor="left", x=0)
     )
     return fig
+
 
 def fetch_stock_news(symbol, max_items=3):
     try:
