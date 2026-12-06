@@ -453,31 +453,22 @@ def compute_bottom_up_breadth(full_df):
     )
     return grouped.sort_values(by="Avg_Chg_Pct", ascending=False).reset_index(drop=True)
 
-
-def evaluate_active_position(pos, row, fast_ema):
-    ltp = float(row["LTP"])
-    vwap = float(row["VWAP"])
-    ema_f = float(row[f"Intraday EMA{fast_ema}"])
-    atr_rs = float(row["ATR Rs"])
-    rvol = float(row["RVOL"])
-
-    entry = float(pos["entry"])
-    init_sl = float(pos["sl"])
-    target = float(pos["target"])
-    qty = int(pos["qty"])
-    side = pos["side"]
-
     if side in ("PENDING LONG", "PENDING SHORT"):
         is_p_long = (side == "PENDING LONG")
-        dist_pct = round(((entry - ltp) / max(ltp, 1)) * 100 if is_p_long else ((ltp - entry) / max(ltp, 1)) * 100, 2)
-        if (is_p_long and ltp >= entry) or ((not is_p_long) and ltp <= entry):
-            action = f"🚀 ENTRY TRIGGERED ({side}): LTP ₹{ltp} crossed Planned Entry ₹{entry} — Execute Trade!"
-        elif 0 < dist_pct <= 0.50:
+        ref_ltp = float(pos.get("ref_ltp", ltp))
+        wait_for_up = (entry >= ref_ltp)
+        dist_pct = round((abs(entry - ltp) / max(ltp, 1)) * 100, 2)
+        triggered = (ltp >= entry) if wait_for_up else (ltp <= entry)
+
+        if triggered:
+            action = f"🚀 ENTRY TRIGGERED ({side}): LTP ₹{ltp} reached Planned Entry ₹{entry} — Execute Trade!"
+        elif dist_pct <= 0.50:
             action = f"🔔 ABOUT TO TRIGGER ({dist_pct}% away): Approaching Planned Entry ₹{entry} — Keep Order Ready"
         elif (is_p_long and ltp <= init_sl) or ((not is_p_long) and ltp >= init_sl):
             action = f"❌ SETUP INVALIDATED BEFORE ENTRY: Breached SL ₹{init_sl} — Cancel Watch"
         else:
-            action = f"👀 WATCHING ENTRY ({abs(dist_pct)}% away from ₹{entry}) | Structure intact"
+            dir_word = "rise to" if wait_for_up else "drop to"
+            action = f"👀 WATCHING ({dist_pct}% away — waiting for price to {dir_word} ₹{entry})"
 
         return {
             "Symbol": pos["symbol"], "Side": side, "Qty": qty,
@@ -1049,10 +1040,11 @@ else:
             if st.button("💾 Save & Start Watching Position", type="primary"):
                 updated = [p for p in positions_list if p["symbol"] != p_sym]
                 updated.append({
-                    "symbol": p_sym, "side": p_side, "entry": p_entry,
-                    "qty": p_qty, "sl": p_sl, "target": p_target,
+                    "symbol": p_sym, "side": p_side,
+                    "entry": p_entry, "ref_ltp": default_ltp, "qty": p_qty, "sl": p_sl, "target": p_target,
                     "added_at": get_ist_now().strftime("%d %b %Y %I:%M %p IST")
                 })
+
                 ok, msg = save_github_positions(gh_token, updated, file_sha)
                 if ok:
                     st.success(msg)
