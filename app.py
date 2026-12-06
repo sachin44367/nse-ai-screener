@@ -467,6 +467,26 @@ def evaluate_active_position(pos, row, fast_ema):
     qty = int(pos["qty"])
     side = pos["side"]
 
+    if side in ("PENDING LONG", "PENDING SHORT"):
+        is_p_long = (side == "PENDING LONG")
+        dist_pct = round(((entry - ltp) / max(ltp, 1)) * 100 if is_p_long else ((ltp - entry) / max(ltp, 1)) * 100, 2)
+        if (is_p_long and ltp >= entry) or ((not is_p_long) and ltp <= entry):
+            action = f"🚀 ENTRY TRIGGERED ({side}): LTP ₹{ltp} crossed Planned Entry ₹{entry} — Execute Trade!"
+        elif 0 < dist_pct <= 0.50:
+            action = f"🔔 ABOUT TO TRIGGER ({dist_pct}% away): Approaching Planned Entry ₹{entry} — Keep Order Ready"
+        elif (is_p_long and ltp <= init_sl) or ((not is_p_long) and ltp >= init_sl):
+            action = f"❌ SETUP INVALIDATED BEFORE ENTRY: Breached SL ₹{init_sl} — Cancel Watch"
+        else:
+            action = f"👀 WATCHING ENTRY ({abs(dist_pct)}% away from ₹{entry}) | Structure intact"
+
+        return {
+            "Symbol": pos["symbol"], "Side": side, "Qty": qty,
+            "Entry": entry, "LTP": ltp, "Live P&L (₹)": 0.0, "P&L %": 0.0,
+            "R-Multiple": "PENDING", "Init SL": init_sl,
+            "Smart Trailing SL": init_sl, "Orig Target": target,
+            "Revised Target": target, "Guardian Verdict": action
+        }
+
     if side == "LONG":
         pnl_rs = round((ltp - entry) * qty, 2)
         pnl_pct = round(((ltp - entry) / entry) * 100, 2)
