@@ -116,6 +116,7 @@ def check_open_positions_guardian(positions, sent_today):
             sym = pos["symbol"]
             ticker = f"{sym}.NS"
             side = pos["side"]
+            
             entry = float(pos["entry"])
             init_sl = float(pos["sl"])
             target = float(pos["target"])
@@ -149,6 +150,26 @@ def check_open_positions_guardian(positions, sent_today):
 
             alert_key = None
             msg = ""
+            if side in ("PENDING LONG", "PENDING SHORT"):
+                is_pl = (side == "PENDING LONG")
+                ref_ltp = float(pos.get("ref_ltp", ltp))
+                wait_for_up = (entry >= ref_ltp)
+                dist_pct = (abs(entry - ltp) / max(ltp, 1)) * 100
+                triggered = (ltp >= entry) if wait_for_up else (ltp <= entry)
+
+                if triggered:
+                    alert_key = "ENTRY_TRIGGERED"
+                    msg = f"🚀 *ENTRY TRIGGERED ({side}): {sym}*\nLTP: ₹{ltp:.2f} reached Planned Entry ₹{entry}!\nAction: Execute entry now | SL: ₹{init_sl} | Target: ₹{target} | Qty: {qty}"
+                elif dist_pct <= 0.50:
+                    alert_key = "ENTRY_NEARBY"
+                    msg = f"🔔 *APPROACHING ENTRY ({side}): {sym}*\nLTP: ₹{ltp:.2f} is within {dist_pct:.2f}% of Planned Entry ₹{entry}!\nAction: Keep order ready | SL: ₹{init_sl} | Target: ₹{target}"
+                elif (is_pl and ltp <= init_sl) or ((not is_pl) and ltp >= init_sl):
+                    alert_key = "ENTRY_INVALID"
+                    msg = f"❌ *SETUP INVALIDATED BEFORE ENTRY: {sym}*\nLTP: ₹{ltp:.2f} breached SL ₹{init_sl}. Cancel pending order."
+                if alert_key and sent_today.get(f"GUARD_{sym}_{alert_key}") != "SENT":
+                    guardian_alerts.append(msg)
+                    sent_today[f"GUARD_{sym}_{alert_key}"] = "SENT"
+                continue
 
             if side == "LONG":
                 pnl = round((ltp - entry) * qty, 2)
