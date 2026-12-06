@@ -7,5 +7,15 @@
     "sl": 2000.0,
     "target": 1859.0,
     "added_at": "06 Dec 2026 10:45 PM IST"
+  },
+  {
+    "symbol": "ADANIENT",
+    "side": "PENDING SHORT",
+    "entry": 1965.0,
+    "ref_ltp": 2612.9,
+    "qty": 35,
+    "sl": 2000.0,
+    "target": 1859.0,
+    "added_at": "07 Dec 2026 12:08 AM IST"
   }
 ]
