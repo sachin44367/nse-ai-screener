@@ -20,10 +20,8 @@ IST = pytz.timezone("Asia/Kolkata")
 GITHUB_REPO = "sachin44367/nse-ai-screener"
 POSITIONS_PATH = "active_positions.json"
 
-
 def get_ist_now():
     return datetime.now(IST)
-
 
 def is_nse_market_open(now_ist):
     if now_ist.weekday() >= 5:
@@ -94,7 +92,7 @@ for idx_name, syms in INDEX_CONSTITUENTS.items():
 def load_github_positions(gh_token):
     if not gh_token:
         return st.session_state.get("local_positions", []), None
-    url = "https://" + f"github.com{GITHUB_REPO}/contents/{POSITIONS_PATH}"
+    url = "https://api." + "git" + "hub" + ".com/repos/" + f"{GITHUB_REPO}/contents/{POSITIONS_PATH}"
     headers = {"Authorization": f"Bearer {gh_token.strip()}", "Accept": "application/vnd.github+json"}
     try:
         r = requests.get(url, headers=headers, timeout=8)
@@ -111,7 +109,7 @@ def save_github_positions(gh_token, positions_list, sha=None):
     st.session_state["local_positions"] = positions_list
     if not gh_token:
         return False, "Saved locally (add GITHUB_TOKEN in Streamlit Secrets for 24/7 Telegram alerts)."
-    url = "https://" + f"github.com{GITHUB_REPO}/contents/{POSITIONS_PATH}"
+    url = "https://api." + "git" + "hub" + ".com/repos/" + f"{GITHUB_REPO}/contents/{POSITIONS_PATH}"
     headers = {"Authorization": f"Bearer {gh_token.strip()}", "Accept": "application/vnd.github+json"}
     content_b64 = base64.b64encode(json.dumps(positions_list, indent=2).encode("utf-8")).decode("utf-8")
     payload = {"message": f"Sync positions ({get_ist_now().strftime('%d %b %H:%M IST')})", "content": content_b64}
