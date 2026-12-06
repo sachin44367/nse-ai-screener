@@ -556,6 +556,127 @@ def compute_bottom_up_breadth(full_df):
         "Smart Trailing SL": suggested_sl, "Orig Target": target,
         "Revised Target": revised_target, "Guardian Verdict": action
     }
+def evaluate_active_position(pos, row, fast_ema):
+    ltp = float(row["LTP"])
+    vwap = float(row["VWAP"])
+    ema_f = float(row[f"Intraday EMA{fast_ema}"])
+    ema50 = float(row.get("Daily EMA50", vwap))
+    sma200 = float(row.get("Daily SMA200", ema50))
+    atr_rs = float(row["ATR Rs"])
+    rvol = float(row["RVOL"])
+
+    entry = float(pos["entry"])
+    init_sl = float(pos["sl"])
+    target = float(pos["target"])
+    qty = int(pos["qty"])
+    side = pos["side"]
+    horizon = pos.get("horizon", "Intraday")
+
+    if side in ("PENDING LONG", "PENDING SHORT"):
+        is_p_long = (side == "PENDING LONG")
+        ref_ltp = float(pos.get("ref_ltp", ltp))
+        wait_for_up = (entry >= ref_ltp)
+        dist_pct = round((abs(entry - ltp) / max(ltp, 1)) * 100, 2)
+        triggered = (ltp >= entry) if wait_for_up else (ltp <= entry)
+
+        if triggered:
+            action = f"🚀 ENTRY TRIGGERED ({side}): LTP ₹{ltp} reached Planned Entry ₹{entry} — Execute Trade!"
+        elif dist_pct <= 0.50:
+            action = f"🔔 ABOUT TO TRIGGER ({dist_pct}% away): Approaching Planned Entry ₹{entry} — Keep Order Ready"
+        elif (is_p_long and ltp <= init_sl) or ((not is_p_long) and ltp >= init_sl):
+            action = f"❌ SETUP INVALIDATED BEFORE ENTRY: Breached SL ₹{init_sl} — Cancel Watch"
+        else:
+            dir_word = "rise to" if wait_for_up else "drop to"
+            action = f"👀 WATCHING ({dist_pct}% away — waiting for price to {dir_word} ₹{entry})"
+
+        return {
+            "Symbol": pos["symbol"], "Side": side, "Qty": qty,
+            "Entry": entry, "LTP": ltp, "Live P&L (₹)": 0.0, "P&L %": 0.0,
+            "R-Multiple": "PENDING", "Init SL": init_sl,
+            "Smart Trailing SL": init_sl, "Orig Target": target,
+            "Revised Target": target, "Guardian Verdict": action
+        }
+
+    if side == "LONG":
+        pnl_rs = round((ltp - entry) * qty, 2)
+        pnl_pct = round(((ltp - entry) / entry) * 100, 2)
+        init_risk = max(entry - init_sl, entry * 0.003)
+        r_multiple = round((ltp - entry) / init_risk, 2)
+        dist_sl_pct = round(((ltp - init_sl) / max(ltp, 1)) * 100, 2)
+        dist_tgt_pct = round(((target - ltp) / max(ltp, 1)) * 100, 2)
+
+        if horizon == "Short-Term (2-8W)":
+            suggested_sl = round(max(init_sl, ema50), 2)
+        elif horizon == "Long-Term (6M-3Y)":
+            suggested_sl = round(max(init_sl, sma200 * 0.98), 2)
+        elif horizon == "Swing (3-15D)":
+            suggested_sl = round(max(init_sl, entry if r_multiple >= 1.0 else init_sl, ltp - 1.5 * atr_rs), 2)
+        elif r_multiple >= 1.5:
+            suggested_sl = round(max(init_sl, entry + 0.5 * init_risk, min(vwap, ema_f) * 0.998), 2)
+        elif r_multiple >= 0.8:
+            suggested_sl = round(max(init_sl, entry, vwap * 0.997), 2)
+        else:
+            suggested_sl = round(max(init_sl, vwap * 0.996), 2)
+
+        revised_target = round(max(target, ltp + 0.75 * atr_rs), 2) if r_multiple >= 1.0 else target
+
+        if ltp <= init_sl:
+            action = f"🚨 EXIT NOW: Hard SL ₹{init_sl} Hit — Cut Loss Immediately"
+        elif 0 < dist_sl_pct <= 0.35:
+            action = f"⚠️ NEAR STOP-LOSS ({dist_sl_pct}% away from ₹{init_sl}): Unfavourable Move — Prepare Exit"
+        elif r_multiple >= 0.8 and ltp < suggested_sl and horizon in ("Scalping", "Intraday", "Swing (3-15D)"):
+            action = f"🛡️ EXIT NOW (PROFIT SAVE): Trailing SL ₹{suggested_sl} Breached"
+        elif ltp < vwap and ltp < ema_f and pnl_rs < 0:
+            action = f"⚠️ UNFAVOURABLE MOVE: Lost VWAP (₹{vwap}) & EMA{fast_ema} — Tighten SL to ₹{init_sl}"
+        elif ltp >= target:
+            action = f"🚀 TARGET HIT: Book 60–70%, Trail SL to ₹{suggested_sl} & Revise Target to ₹{revised_target}"
+        elif 0 < dist_tgt_pct <= 0.40:
+            action = f"🎯 NEAR TARGET ({dist_tgt_pct}% away from ₹{target}): Trail SL to ₹{suggested_sl}"
+        elif r_multiple >= 1.0:
+            action = f"✅ IN PROFIT (+{r_multiple}R): Trail SL to ₹{suggested_sl} | Next Target ₹{revised_target}"
+        else:
+            action = f"⏳ HOLD: Above VWAP (₹{vwap}) | Trail SL ₹{suggested_sl}"
+    else:
+        pnl_rs = round((entry - ltp) * qty, 2)
+        pnl_pct = round(((entry - ltp) / entry) * 100, 2)
+        init_risk = max(init_sl - entry, entry * 0.003)
+        r_multiple = round((entry - ltp) / init_risk, 2)
+        dist_sl_pct = round(((init_sl - ltp) / max(ltp, 1)) * 100, 2)
+        dist_tgt_pct = round(((ltp - target) / max(ltp, 1)) * 100, 2)
+
+        if r_multiple >= 1.5:
+            suggested_sl = round(min(init_sl, entry - 0.5 * init_risk, max(vwap, ema_f) * 1.002), 2)
+        elif r_multiple >= 0.8:
+            suggested_sl = round(min(init_sl, entry, vwap * 1.003), 2)
+        else:
+            suggested_sl = round(min(init_sl, vwap * 1.004), 2)
+
+        revised_target = round(min(target, ltp - 0.75 * atr_rs), 2) if r_multiple >= 1.0 else target
+
+        if ltp >= init_sl:
+            action = f"🚨 EXIT NOW: Hard SL ₹{init_sl} Hit — Cover Short Immediately"
+        elif 0 < dist_sl_pct <= 0.35:
+            action = f"⚠️ NEAR STOP-LOSS ({dist_sl_pct}% away from ₹{init_sl}): Unfavourable Move — Prepare Cover"
+        elif r_multiple >= 0.8 and ltp > suggested_sl:
+            action = f"🛡️ EXIT NOW (PROFIT SAVE): Trailing SL ₹{suggested_sl} Breached"
+        elif ltp > vwap and ltp > ema_f and pnl_rs < 0:
+            action = f"⚠️ UNFAVOURABLE MOVE: Reclaimed VWAP (₹{vwap}) & EMA{fast_ema} — Tighten SL to ₹{init_sl}"
+        elif ltp <= target:
+            action = f"🚀 TARGET HIT: Book 60–70%, Trail SL to ₹{suggested_sl} & Revise Target to ₹{revised_target}"
+        elif 0 < dist_tgt_pct <= 0.40:
+            action = f"🎯 NEAR TARGET ({dist_tgt_pct}% away from ₹{target}): Trail SL to ₹{suggested_sl}"
+        elif r_multiple >= 1.0:
+            action = f"✅ IN PROFIT (+{r_multiple}R): Trail SL to ₹{suggested_sl} | Next Target ₹{revised_target}"
+        else:
+            action = f"⏳ HOLD SHORT: Below VWAP (₹{vwap}) | Trail SL ₹{suggested_sl}"
+
+    return {
+        "Symbol": pos["symbol"], "Side": side, "Qty": qty,
+        "Entry": entry, "LTP": ltp, "Live P&L (₹)": pnl_rs, "P&L %": pnl_pct,
+        "R-Multiple": f"{r_multiple}R", "Init SL": init_sl,
+        "Smart Trailing SL": suggested_sl, "Orig Target": target,
+        "Revised Target": revised_target, "Guardian Verdict": action
+    }
 
 def add_chart_indicators(df, show_bb=True, show_st=True):
     if show_bb:
