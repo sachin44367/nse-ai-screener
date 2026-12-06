@@ -1,0 +1,11 @@
+[
+  {
+    "symbol": "SUNPHARMA",
+    "side": "SHORT",
+    "entry": 1965.0,
+    "qty": 35,
+    "sl": 2000.0,
+    "target": 1859.0,
+    "added_at": "06 Dec 2026 10:40 PM IST"
+  }
+]
