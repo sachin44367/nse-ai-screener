@@ -1,5 +1,7 @@
 from google.genai import types
 import streamlit as st
+from github_storage import GitHubStorage
+gh = GitHubStorage(token=st.secrets["GITHUB_TOKEN"])
 import streamlit.components.v1 as components
 import yfinance as yf
 import pandas as pd
@@ -106,7 +108,6 @@ def load_github_positions(gh_token):
         pass
     return [], None
 
-
 def save_github_positions(gh_token, positions_list, sha=None):
     st.session_state["local_positions"] = positions_list
     if not gh_token:
@@ -124,7 +125,7 @@ def save_github_positions(gh_token, positions_list, sha=None):
         return False, f"GitHub sync error ({r.status_code}): {r.text[:120]}"
     except Exception as e:
         return False, f"Sync failed: {e}"
-
+gh.save_positions(your_positions_variable)
     
 @st.cache_data(ttl=1800)
 def fetch_live_fundamentals_and_technicals(symbol_clean):
@@ -1456,6 +1457,7 @@ else:
                     custom_interval, fast_ema, med_ema, slow_ema
                 )
                 st.markdown(report)
+gh.save_research_snapshot(symbol, your_research_variable)
 
     st.divider()
     st.subheader("🕯️ Universal Execution Chart Inspector (with BUY/SELL Signals & Levels)")
