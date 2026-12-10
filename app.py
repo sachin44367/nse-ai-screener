@@ -1509,21 +1509,28 @@ else:
 
     st.divider()
     st.subheader("🤖 Institutional Proprietary Desk AI Analyst")
+    horizon_options = (
+        "Pre-Breakout Coil (Big Moves Either Side)",
+        f"Scalping ({custom_interval})",
+        f"Intraday ({custom_interval})",
+        "Swing Trading (3–15 Days)",
+        "Short-Term Positional (2–8 Weeks)",
+        "Long-Term Investment (6M–3Y)",
+    )
     horizon_choice = st.selectbox(
         "Select Strategy Horizon for Institutional AI Analysis",
-        [
-            "Pre-Breakout Coil (Big Moves Either Side)",
-            f"Scalping ({custom_interval})",
-            f"Intraday ({custom_interval})",
-            "Swing Trading (3–15 Days)",
-            "Short-Term Positional (2–8 Weeks)",
-            "Long-Term Investment (6M–3Y)"
-        ],
-        key="desk_horizon_choice"
+        options=horizon_options,
+        key="desk_horizon_select"
     )
-    num_picks = st.selectbox("Number of Picks", [3, 5, 8, 10], index=1, key="desk_num_picks")
+    num_picks = st.selectbox(
+        "Number of Picks",
+        options=(3, 5, 8, 10),
+        index=1,
+        key="desk_num_picks_select"
+    )
 
-    if st.button(f"Generate Institutional {horizon_choice} Analysis", type="primary"):
+    if st.button(f"Generate Institutional {horizon_choice} Analysis", type="primary", key="desk_generate_btn"):
+
         if not api_key:
             st.error("Please add your Gemini API key in Streamlit Secrets or the sidebar.")
         else:
