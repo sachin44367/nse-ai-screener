@@ -1458,8 +1458,7 @@ else:
                 )
                 st.markdown(report)
 gh.save_research_snapshot(symbol, your_research_variable)
-
-    st.divider()
+st.divider()
     st.subheader("🕯️ Universal Execution Chart Inspector (with BUY/SELL Signals & Levels)")
     u1, u2 = st.columns([1, 1])
     with u1:
