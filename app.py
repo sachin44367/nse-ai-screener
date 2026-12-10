@@ -1,3 +1,4 @@
+from google.genai import types
 import streamlit as st
 import streamlit.components.v1 as components
 import yfinance as yf
@@ -19,6 +20,7 @@ st.set_page_config(page_title="NSE Institutional Desk & Position Guardian", page
 IST = pytz.timezone("Asia/Kolkata")
 GITHUB_REPO = "sachin44367/nse-ai-screener"
 POSITIONS_PATH = "active_positions.json"
+SNAPSHOTS_PATH = "research_snapshots.json"
 
 def get_ist_now():
     return datetime.now(IST)
@@ -122,7 +124,91 @@ def save_github_positions(gh_token, positions_list, sha=None):
         return False, f"GitHub sync error ({r.status_code}): {r.text[:120]}"
     except Exception as e:
         return False, f"Sync failed: {e}"
-
+def load_research_snapshots(gh_token):
+if not gh_token:
+return st.session_state.get("local_snapshots", []), None
+url = f"github.com{GITHUB_REPO}/contents/{SNAPSHOTS_PATH}"
+headers = {"Authorization": f"Bearer {gh_token.strip()}", "Accept": "application/vnd.github+json"}
+try:
+r = requests.get(url, headers=headers, timeout=8)
+if r.status_code == 200:
+data = r.json()
+decoded = base64.b64decode(data["content"]).decode("utf-8")
+return json.loads(decoded), data["sha"]
+except Exception:
+pass
+return [], None
+def save_research_snapshots(gh_token, snapshots_list, sha=None):
+st.session_state["local_snapshots"] = snapshots_list
+if not gh_token:
+return False, "Saved locally (add GITHUB_TOKEN in Streamlit Secrets for cloud sync)."
+url = f"github.com{GITHUB_REPO}/contents/{SNAPSHOTS_PATH}"
+headers = {"Authorization": f"Bearer {gh_token.strip()}", "Accept": "application/vnd.github+json"}
+content_b64 = base64.b64encode(json.dumps(snapshots_list, indent=2).encode("utf-8")).decode("utf-8")
+payload = {"message": f"Sync research snapshots ({get_ist_now().strftime('%d %b %H:%M IST')})", "content": content_b64}
+if sha:
+payload["sha"] = sha
+try:
+r = requests.put(url, headers=headers, json=payload, timeout=10)
+if r.status_code in (200, 201):
+return True, "Snapshot saved to GitHub (research_snapshots.json)!"
+return False, f"GitHub sync error ({r.status_code}): {r.text[:120]}"
+except Exception as e:
+return False, f"Sync failed: {e}"
+@st.cache_data(ttl=1800)
+def fetch_live_fundamentals_and_technicals(symbol_clean):
+ticker_str = symbol_clean if symbol_clean.endswith(".NS") else f"{symbol_clean}.NS"
+tk = yf.Ticker(ticker_str)
+info = tk.info or {}
+hist = tk.history(period="1y", interval="1d")
+ltp = float(hist["Close"].iloc[-1]) if not hist.empty else float(info.get("currentPrice") or 0)
+ema20 = float(hist["Close"].ewm(span=20, adjust=False).mean().iloc[-1]) if len(hist) >= 20 else ltp
+ema50 = float(hist["Close"].ewm(span=50, adjust=False).mean().iloc[-1]) if len(hist) >= 50 else ltp
+ema200 = float(hist["Close"].ewm(span=200, adjust=False).mean().iloc[-1]) if len(hist) >= 200 else ltp
+w52_high = float(hist["High"].max()) if not hist.empty else float(info.get("fiftyTwoWeekHigh") or ltp)
+w52_low = float(hist["Low"].min()) if not hist.empty else float(info.get("fiftyTwoWeekLow") or ltp)
+if ltp > ema20 > ema50 > ema200:
+posture = "Strong Bullish Alignment (Above 20/50/200 EMA)"
+elif ltp > ema200 and ltp > ema50:
+posture = "Bullish Uptrend (Above 50 & 200 EMA)"
+elif ltp > ema200 and ltp < ema50:
+posture = "Pullback to Support (Above 200 EMA, Below 50 EMA)"
+else:
+posture = "Consolidation / Below 200 EMA"
+pe = info.get("trailingPE") or info.get("forwardPE")
+roe = info.get("returnOnEquity")
+peg = info.get("pegRatio")
+return {
+"symbol": symbol_clean.replace(".NS", ""),
+"ltp": round(ltp, 2),
+"pe": round(float(pe), 2) if pe else None,
+"roe_pct": round(float(roe) * 100, 2) if roe else None,
+"peg": round(float(peg), 2) if peg else None,
+"w52_high": round(w52_high, 2),
+"w52_low": round(w52_low, 2),
+"ema20": round(ema20, 2),
+"ema50": round(ema50, 2),
+"ema200": round(ema200, 2),
+"tech_posture": posture
+}
+def run_grounded_institutional_desk(gemini_key, tickers_list, min_upside_pct=15.0):
+client = genai.Client(api_key=gemini_key.strip())
+live_rows = []
+for sym in tickers_list:
+try:
+live_rows.append(fetch_live_fundamentals_and_technicals(sym))
+except Exception as e:
+live_rows.append({"symbol": sym, "error": str(e)})
+prompt = f"""
+You are an Institutional Equity Research Analyst for NSE India. Today's date is {get_ist_now().strftime('%d %B %Y')}.
+Here is the LIVE market & technical snapshot fetched just now via yfinance:
+{json.dumps(live_rows, indent=2)}
+Use Google Search to retrieve the LATEST 2026 brokerage & institutional consensus ratings, analyst count, minimum target price, maximum target price, and key catalysts for each stock.
+CRITICAL RULE: Compare the fetched institutional targets against the LIVE LTP above. Calculate exact upside_pct = ((max_target - ltp) / ltp) * 100.
+If a stock is already trading above or within {min_upside_pct}% of its consensus target, explicitly flag its verdict as "Hold / Fully Priced" rather than recommending a fresh buy.
+Return ONLY a valid JSON array (no markdown fences) where each object has exact keys:
+"symbol", "consensus_pct", "institutions", "min_target", "max_target", "upside_pct", "roce_or_roe", "verdict", "commentary"
+"""
 
 @st.cache_data(ttl=86400)
 def get_nse_fno_universe():
