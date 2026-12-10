@@ -1510,18 +1510,21 @@ else:
     st.divider()
     st.subheader("🤖 Institutional Proprietary Desk AI Analyst")
     h_col1, h_col2 = st.columns([2.5, 1])
-    horizon_choice = h_col1.selectbox(
-        "Select Strategy Horizon for Institutional AI Analysis",
-        [
-            "Pre-Breakout Coil (Big Moves Either Side)",
-            f"Scalping ({custom_interval})",
-            f"Intraday ({custom_interval})",
-            "Swing Trading (3–15 Days)",
-            "Short-Term Positional (2–8 Weeks)",
-            "Long-Term Investment (6M–3Y)"
-        ]
-    )
-    num_picks = h_col2.selectbox("Number of Picks", [3, 5, 8, 10], index=1, key="desk_num_picks")
+    with h_col1:
+        horizon_choice = st.selectbox(
+            "Select Strategy Horizon for Institutional AI Analysis",
+            [
+                "Pre-Breakout Coil (Big Moves Either Side)",
+                f"Scalping ({custom_interval})",
+                f"Intraday ({custom_interval})",
+                "Swing Trading (3–15 Days)",
+                "Short-Term Positional (2–8 Weeks)",
+                "Long-Term Investment (6M–3Y)"
+            ]
+        )
+    with h_col2:
+        num_picks = st.selectbox("Number of Picks", [3, 5, 8, 10], index=1, key="desk_num_picks")
+
     if st.button(f"Generate Institutional {horizon_choice} Analysis", type="primary"):
         if not api_key:
             st.error("Please add your Gemini API key in Streamlit Secrets or the sidebar.")
@@ -1529,7 +1532,7 @@ else:
             target_map = {
                 "Pre-Breakout Coil (Big Moves Either Side)": coil_df if not coil_df.empty else intra_df,
                 f"Scalping ({custom_interval})": scalp_df if not scalp_df.empty else intra_df,
-                f"Intraday ({custom_interval})": pd.concat([gainers_df.head(3), losers_df.head(3)], ignore_index=True),
+                f"Intraday ({custom_interval})": pd.concat([gainers_df.head(5), losers_df.head(5)], ignore_index=True),
                 "Swing Trading (3–15 Days)": swing_df if not swing_df.empty else full_df,
                 "Short-Term Positional (2–8 Weeks)": st_df if not st_df.empty else full_df,
                 "Long-Term Investment (6M–3Y)": lt_df if not lt_df.empty else full_df
