@@ -1509,7 +1509,7 @@ else:
 
     st.divider()
     st.subheader("🤖 Institutional Proprietary Desk AI Analyst")
-    h_col1, h_col2 = st.columns([2.5, 1])
+    h_col1, h_col2 = st.columns(2)
     with h_col1:
         horizon_choice = st.selectbox(
             "Select Strategy Horizon for Institutional AI Analysis",
