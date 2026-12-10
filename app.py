@@ -21,6 +21,33 @@ IST = pytz.timezone("Asia/Kolkata")
 GITHUB_REPO = "sachin44367/nse-ai-screener"
 POSITIONS_PATH = "active_positions.json"
 SNAPSHOTS_PATH = "research_snapshots.json"
+@st.cache_data(ttl=240)
+def get_vix_and_nifty_bench():
+    vix_val, vix_regime = None, "NORMAL (14–18): Favor Pullbacks to VWAP / 20 EMA"
+    nifty_1m_ret = 0.0
+    try:
+        vix_df = yf.download("^INDIAVIX", period="5d", interval="1d", progress=False)
+        if isinstance(vix_df.columns, pd.MultiIndex):
+            vix_df.columns = vix_df.columns.get_level_values(0)
+        if not vix_df.empty:
+            vix_val = round(float(vix_df["Close"].iloc[-1]), 2)
+            if vix_val < 14.0:
+                vix_regime = f"LOW VOLATILITY (VIX {vix_val}): Breakout & Trend Momentum Favored"
+            elif vix_val > 18.0:
+                vix_regime = f"HIGH VOLATILITY (VIX {vix_val}): Cut Position Size by 50% / Strict Hedge"
+            else:
+                vix_regime = f"MODERATE VOLATILITY (VIX {vix_val}): Pullback to VWAP / 20 EMA Favored"
+    except Exception:
+        pass
+    try:
+        n_df = yf.download("^NSEI", period="3mo", interval="1d", progress=False)
+        if isinstance(n_df.columns, pd.MultiIndex):
+            n_df.columns = n_df.columns.get_level_values(0)
+        if len(n_df) >= 22:
+            nifty_1m_ret = ((float(n_df["Close"].iloc[-1]) - float(n_df["Close"].iloc[-22])) / float(n_df["Close"].iloc[-22])) * 100
+    except Exception:
+        pass
+    return vix_val, vix_regime, round(nifty_1m_ret, 2)
 
 def get_ist_now():
     return datetime.now(IST)
