@@ -1504,21 +1504,21 @@ else:
                 else:
                     st.warning(msg)
 
-                st.divider()
-                st.subheader("🕯️ Universal Execution Chart Inspector (with BUY/SELL Signals & Levels)")
-                u1, u2 = st.columns([1, 1])
-            with u1:
-                u_sym = st.selectbox("Select Any NSE Stock", full_df["Symbol"].sort_values().tolist(), key="univ_sym")
-            with u2:
+st.divider()
+st.subheader("🕯️ Universal Execution Chart Inspector (with BUY/SELL Signals & Levels)")
+u1, u2 = st.columns([1, 1])
+    with u1:
+        u_sym = st.selectbox("Select Any NSE Stock", full_df["Symbol"].sort_values().tolist(), key="univ_sym")
+    with u2:
         u_mode = st.selectbox("Chart Timeframe", ["Intraday (Custom Tick)", "Daily (Custom EMAs & SMA)"], key="univ_mode")
-    u_row = full_df[full_df["Symbol"] == u_sym].iloc[0]
-    st.plotly_chart(
-        plot_custom_chart(
-            u_row["Ticker"], u_row["Symbol"], u_mode, custom_interval,
-            fast_ema, med_ema, slow_ema, lt_sma, row_meta=u_row.to_dict()
-        ),
-        width="stretch"
-    )
+u_row = full_df[full_df["Symbol"] == u_sym].iloc[0]
+st.plotly_chart(
+plot_custom_chart(
+u_row["Ticker"], u_row["Symbol"], u_mode, custom_interval,
+fast_ema, med_ema, slow_ema, lt_sma, row_meta=u_row.to_dict()
+),
+width="stretch"
+)
 st.divider()
 st.subheader("🔎 Universal Any-Stock Institutional AI Audit & Multibagger Radar")
 
