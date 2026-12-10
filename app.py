@@ -207,7 +207,7 @@ def save_github_snapshot(gh_token, new_snapshot_dict):
     if sha:
         payload["sha"] = sha
 
-        try:
+    try:
         r = requests.put(url, headers=headers, json=payload, timeout=12)
         if r.status_code in (200, 201):
             return True, f"Research snapshot #{len(snapshots_list)} saved to GitHub ({SNAPSHOTS_PATH})!"
