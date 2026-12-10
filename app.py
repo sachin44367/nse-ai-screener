@@ -1520,6 +1520,29 @@ fast_ema, med_ema, slow_ema, lt_sma, row_meta=u_row.to_dict()
 width="stretch"
 )
 st.divider()
+with st.expander("📜 Saved Research Snapshots (Now vs. Then Comparison)", expanded=False):
+    saved_snaps, _ = load_github_snapshots(st.secrets.get("GITHUB_TOKEN", ""))
+    if not saved_snaps:
+        st.info("No saved research snapshots yet. Generate an AI report above to save your first snapshot.")
+    else:
+        st.caption(f"Total Saved Snapshots: {len(saved_snaps)}")
+        rev_snaps = list(reversed(saved_snaps))
+        options = [
+            f"{i+1}. {s.get('timestamp_ist', 'Unknown')} — {s.get('horizon', 'General')}"
+            for i, s in enumerate(rev_snaps)
+        ]
+        col_a, col_b = st.columns(2)
+        with col_a:
+            sel_now = st.selectbox("Select Snapshot A (Latest / Now)", options, index=0, key="snap_now")
+            idx_now = options.index(sel_now)
+            st.markdown(rev_snaps[idx_now].get("report", ""))
+        with col_b:
+            default_then = 1 if len(options) > 1 else 0
+            sel_then = st.selectbox("Select Snapshot B (Previous / Then)", options, index=default_then, key="snap_then")
+            idx_then = options.index(sel_then)
+            st.markdown(rev_snaps[idx_then].get("report", ""))
+st.divider()
+
 st.subheader("🔎 Universal Any-Stock Institutional AI Audit & Multibagger Radar")
 
 u_tab1, u_tab2 = st.tabs([
