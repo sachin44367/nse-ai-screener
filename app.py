@@ -1053,7 +1053,7 @@ def fetch_stock_news(symbol, max_items=3):
 def call_gemini_safe(api_key, prompt_text):
     clean_key = api_key.strip().strip('"').strip("'")
     client = genai.Client(api_key=clean_key)
-    for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+    for model_name in ("gemini-3.5-flash-lite", "gemini-2.5-flash"):
         try:
             return client.models.generate_content(model=model_name, contents=prompt_text).text
         except Exception as last_err:
@@ -1443,18 +1443,19 @@ else:
                     custom_interval, fast_ema, med_ema, slow_ema
                 )
                 st.markdown(report)
-                ok, msg = save_github_snapshot(
-                    st.secrets.get("GITHUB_TOKEN", ""),
-                    {
-                        "timestamp_ist": get_ist_now().strftime("%Y-%m-%d %H:%M:%S"),
-                        "horizon": horizon_choice,
-                        "report": report,
-                    },
-                )
-                if ok:
-                     st.success(msg)
-                else:
-                     st.warning(msg)
+                if not report.startswith("⚠️"):
+                    ok, msg = save_github_snapshot(
+                        st.secrets.get("GITHUB_TOKEN", ""),
+                        {
+                            "timestamp_ist": get_ist_now().strftime("%Y-%m-%d %H:%M:%S"),
+                            "horizon": horizon_choice,
+                            "report": report,
+                        },
+                    )
+                    if ok:
+                        st.success(msg)
+                    else:
+                        st.warning(msg)
 
 
 st.divider()
