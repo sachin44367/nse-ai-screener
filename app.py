@@ -1051,17 +1051,22 @@ def fetch_stock_news(symbol, max_items=3):
 
 
 def call_gemini_safe(api_key, prompt_text):
+    import time as py_time
     clean_key = api_key.strip().strip('"').strip("'")
     client = genai.Client(api_key=clean_key)
-    for model_name in ("gemini-3.5-flash-lite", "gemini-2.5-flash"):
-        try:
-            return client.models.generate_content(model=model_name, contents=prompt_text).text
-        except Exception as last_err:
-            err_msg = str(last_err)
-            if "404" in err_msg or "429" in err_msg or "503" in err_msg:
-                continue
-            return f"⚠️ **Gemini API Notice:** `{err_msg}`"
-    return f"⚠️ **Gemini API Notice:** `{err_msg}`"
+    last_err = ""
+    for model_name in ("gemini-3.5-flash-lite", "gemini-3.5-flash"):
+        for attempt in range(2):
+            try:
+                return client.models.generate_content(model=model_name, contents=prompt_text).text
+            except Exception as e:
+                last_err = str(e)
+                if "429" in last_err or "503" in last_err:
+                    py_time.sleep(2)
+                    continue
+                break
+    return f"⚠️ **Gemini API Notice:** `{last_err}`"
+
 
 
 def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subset_df, interval, fast_ema, med_ema, slow_ema):
