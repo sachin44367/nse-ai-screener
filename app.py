@@ -207,16 +207,21 @@ def save_github_snapshot(gh_token, new_snapshot_dict):
     if sha:
         payload["sha"] = sha
 
-    try:
+        try:
         r = requests.put(url, headers=headers, json=payload, timeout=12)
         if r.status_code in (200, 201):
             return True, f"Research snapshot #{len(snapshots_list)} saved to GitHub ({SNAPSHOTS_PATH})!"
         return False, f"GitHub write error ({r.status_code}): {r.text[:150]}"
     except Exception as e:
         return False, f"Network error saving snapshot: {e}"
-    
+
+@st.cache_data(ttl=60)
+def cached_load_snapshots(gh_token):
+    return load_github_snapshots(gh_token)
+
 @st.cache_data(ttl=1800)
 def fetch_live_fundamentals_and_technicals(symbol_clean):
+
     ticker_str = symbol_clean if symbol_clean.endswith(".NS") else f"{symbol_clean}.NS"
     tk = yf.Ticker(ticker_str)
     info = tk.info or {}
