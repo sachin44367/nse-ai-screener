@@ -269,7 +269,8 @@ def compute_rsi(series, period=14):
     return 100 - (100 / (1 + rs))
 
 
-@st.cache_data(ttl=240)def get_prev_day_ohlc(df_d):
+@st.cache_data(ttl=240)
+def get_prev_day_ohlc(df_d):
     """Returns accurate (PDO, PDH, PDL, PDC) both during live NSE hours and after market close."""
     today_ist = get_ist_now().date()
     last_bar_date = df_d.index[-1].date() if hasattr(df_d.index[-1], "date") else None
