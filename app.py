@@ -1,7 +1,5 @@
 from google.genai import types
 import streamlit as st
-from github_storage import GitHubStorage
-gh = GitHubStorage(token=st.secrets["GITHUB_TOKEN"])
 import streamlit.components.v1 as components
 import yfinance as yf
 import pandas as pd
@@ -125,7 +123,43 @@ def save_github_positions(gh_token, positions_list, sha=None):
         return False, f"GitHub sync error ({r.status_code}): {r.text[:120]}"
     except Exception as e:
         return False, f"Sync failed: {e}"
-gh.save_positions(your_positions_variable)
+def load_github_snapshots(gh_token):
+    if not gh_token:
+        return st.session_state.get("local_snapshots", []), None
+    url = f"https://github.com{GITHUB_REPO}/contents/{SNAPSHOTS_PATH}"
+    headers = {"Authorization": f"Bearer {gh_token.strip()}", "Accept": "application/vnd.github+json"}
+    try:
+        r = requests.get(url, headers=headers, timeout=8)
+        if r.status_code == 200:
+            data = r.json()
+            decoded = base64.b64decode(data["content"]).decode("utf-8")
+            return json.loads(decoded), data["sha"]
+    except Exception:
+        pass
+    return [], None
+
+def save_github_snapshot(gh_token, new_snapshot_dict):
+    snapshots_list, sha = load_github_snapshots(gh_token)
+    snapshots_list.append(new_snapshot_dict)
+    st.session_state["local_snapshots"] = snapshots_list
+    if not gh_token:
+        return False, "Saved locally (add GITHUB_TOKEN in Streamlit Secrets to sync to GitHub)."
+    url = f"https://github.com{GITHUB_REPO}/contents/{SNAPSHOTS_PATH}"
+    headers = {"Authorization": f"Bearer {gh_token.strip()}", "Accept": "application/vnd.github+json"}
+    content_b64 = base64.b64encode(json.dumps(snapshots_list, indent=2, default=str).encode("utf-8")).decode("utf-8")
+    payload = {
+        "message": f"Save research snapshot ({get_ist_now().strftime('%d %b %H:%M IST')})",
+        "content": content_b64,
+    }
+    if sha:
+        payload["sha"] = sha
+    try:
+        r = requests.put(url, headers=headers, json=payload, timeout=10)
+        if r.status_code in (200, 201):
+            return True, "Research snapshot saved to GitHub!"
+        return False, f"GitHub sync error ({r.status_code}): {r.text[:120]}"
+    except Exception as e:
+        return False, f"Sync failed: {e}"
     
 @st.cache_data(ttl=1800)
 def fetch_live_fundamentals_and_technicals(symbol_clean):
@@ -1457,7 +1491,19 @@ else:
                     custom_interval, fast_ema, med_ema, slow_ema
                 )
                 st.markdown(report)
-                gh.save_research_snapshot(symbol, your_research_variable)
+                ok, msg = save_github_snapshot(
+                    st.secrets.get("GITHUB_TOKEN", ""),
+                    {
+                        "timestamp_ist": get_ist_now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "horizon": horizon_choice,
+                        "report": report,
+                    },
+                )
+                if ok:
+                    st.toast(msg, icon="✅")
+                else:
+                    st.warning(msg)
+
                 st.divider()
                 st.subheader("🕯️ Universal Execution Chart Inspector (with BUY/SELL Signals & Levels)")
                 u1, u2 = st.columns([1, 1])
