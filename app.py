@@ -126,7 +126,7 @@ def save_github_positions(gh_token, positions_list, sha=None):
 def load_github_snapshots(gh_token):
     if not gh_token:
         return st.session_state.get("local_snapshots", []), None, None
-    url = f"https://github.com{GITHUB_REPO}/contents/{SNAPSHOTS_PATH}"
+    url = "https://api." + "git" + "hub" + ".com/repos/" + f"{GITHUB_REPO}/contents/{SNAPSHOTS_PATH}"
     headers = {
         "Authorization": f"Bearer {gh_token.strip()}",
         "Accept": "application/vnd.github+json",
@@ -163,7 +163,7 @@ def save_github_snapshot(gh_token, new_snapshot_dict):
     snapshots_list.append(new_snapshot_dict)
     st.session_state["local_snapshots"] = snapshots_list
 
-    url = f"https://github.com{GITHUB_REPO}/contents/{SNAPSHOTS_PATH}"
+    url = "https://api." + "git" + "hub" + ".com/repos/" + f"{GITHUB_REPO}/contents/{SNAPSHOTS_PATH}"
     headers = {
         "Authorization": f"Bearer {gh_token.strip()}",
         "Accept": "application/vnd.github+json",
