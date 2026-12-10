@@ -1096,9 +1096,10 @@ def call_gemini_safe(api_key, prompt_text):
 
 
 
-def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subset_df, interval, fast_ema, med_ema, slow_ema):
+def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subset_df, interval, fast_ema, med_ema, slow_ema, num_picks=5):
     blocks = []
-    for _, r in subset_df.head(6).iterrows():
+    candidate_limit = min(len(subset_df), max(num_picks * 2, 6))
+    for _, r in subset_df.head(candidate_limit).iterrows():
         news = fetch_stock_news(r["Symbol"])
         blocks.append(
             f"STOCK: {r['Symbol']} ({r['Sector']}) | LTP: Rs {r['LTP']} | Day: {r['Day Chg %']}% | "
@@ -1113,6 +1114,9 @@ def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subs
 
     _, vix_regime, nifty_1m_ret = get_vix_and_nifty_bench()
     curr_dt_str = get_ist_now().strftime("%d %B %Y, %I:%M %p IST")
+            
+    f"### 2. Top {num_picks} High-Conviction Picks\n"
+    f"Select the best {num_picks} setups from the candidates above. For each pick, provide a clean bulleted breakdown:\n" 
     prompt = "\n\n".join([
         f"Current Date & Time: {curr_dt_str}.",
         f"Deliver a direct, institutional-grade NSE equity market analysis and actionable trade plan for **{horizon_choice}** using {interval} candles and EMA({fast_ema}/{med_ema}/{slow_ema}).",
@@ -1126,7 +1130,7 @@ def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subs
         "4. REQUIRED OUTPUT SECTIONS:\n"
         "### 1. Market Regime & Order-Flow Verdict\n"
         "Synthesize index posture, India VIX regime, sector rotation, and whether institutions are accumulating, distributing, or coiling.\n"
-        "### 2. Top 3 High-Conviction Picks\n"
+        f"### 2. Top {num_picks} High-Conviction Picks"\n"
         "For each pick, provide a clean bulleted breakdown:\n"
         "- **Why Institutions Are Positioning Now:** Live catalyst, volume/squeeze confirmation, and Relative Strength vs. Nifty 50.\n"
         "- **Exact Entry Trigger (₹):** Breakout or pullback entry level (include both Long and Short triggers if coiled).\n"
@@ -1484,8 +1488,9 @@ else:
             with st.spinner(f"Running institutional order-flow & catalyst analysis for {horizon_choice}..."):
                 report = run_institutional_gemini(
                     api_key, horizon_choice, index_df, breadth_df, target_map[horizon_choice],
-                    custom_interval, fast_ema, med_ema, slow_ema
+                    custom_interval, fast_ema, med_ema, slow_ema, num_picks=num_picks
                 )
+
                 st.markdown(report)
                 if not report.startswith("⚠️"):
                     ok, msg = save_github_snapshot(
@@ -1502,8 +1507,22 @@ else:
                         st.warning(msg)
 
 
-st.divider()
-st.subheader("🕯️ Universal Execution Chart Inspector (with BUY/SELL Signals & Levels)")
+    st.divider()
+    st.subheader("🤖 Institutional Proprietary Desk AI Analyst")
+    h_col1, h_col2 = st.columns([2.5, 1])
+    horizon_choice = h_col1.selectbox(
+        "Select Strategy Horizon for Institutional AI Analysis",
+        [
+            "Pre-Breakout Coil (Big Moves Either Side)",
+            f"Scalping ({custom_interval})",
+            f"Intraday ({custom_interval})",
+            "Swing Trading (3–15 Days)",
+            "Short-Term Positional (2–8 Weeks)",
+            "Long-Term Investment (6M–3Y)"
+        ]
+    )
+    num_picks = h_col2.selectbox("Number of Picks", [3, 5, 8, 10], index=1, key="desk_num_picks")
+
 u1, u2 = st.columns([1, 1])
 with u1:
         u_sym = st.selectbox("Select Any NSE Stock", full_df["Symbol"].sort_values().tolist(), key="univ_sym")
