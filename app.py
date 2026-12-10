@@ -1084,16 +1084,28 @@ def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subs
             f"News:\n{news}\n"
         )
 
+    _, vix_regime, nifty_1m_ret = get_vix_and_nifty_bench()
+    curr_dt_str = get_ist_now().strftime("%d %B %Y, %I:%M %p IST")
     prompt = "\n\n".join([
-        "You are a Managing Director & Head of Proprietary Trading at a top institutional Indian equity desk.",
-        f"Analyze the market and deliver institutional-grade trade plans for **{horizon_choice}** using {interval} candles and EMA({fast_ema}/{med_ema}/{slow_ema}).",
+        f"Current Date & Time: {curr_dt_str}.",
+        f"Deliver a direct, institutional-grade NSE equity market analysis and actionable trade plan for **{horizon_choice}** using {interval} candles and EMA({fast_ema}/{med_ema}/{slow_ema}).",
+        "STRICT FORMATTING RULES:\n"
+        "- Start directly with **1. Market Regime & Order-Flow Verdict**. Do NOT write 'TO:', 'FROM:', 'DATE:', 'MEMO', or 'INSTITUTIONAL DESK BRIEFING' headers.\n"
+        f"- Anchor all dates, levels, and catalysts strictly to live market data as of {curr_dt_str}.",
+        f"VOLATILITY & BENCHMARK REGIME: {vix_regime} | Nifty 50 1M Return: {nifty_1m_ret}%",
         "1. TOP-DOWN INDEX REGIME:", index_df[["Index", "LTP", "Change %", "PDH", "PDL", "Bias"]].to_string(index=False),
         "2. BOTTOM-UP SECTOR BREADTH:", breadth_df.to_string(index=False),
         f"3. CANDIDATE STOCKS ({horizon_choice.upper()}):", "".join(blocks),
-        "4. REQUIRED INSTITUTIONAL OUTPUT:",
-        "- **Market Regime & Order-Flow Verdict:** Is smart money accumulating, distributing, or coiling for a volatility expansion?",
-        "- **Top 3 High-Conviction Picks:** For each pick, give: (a) Why Institutions Are Positioning Now (catalyst + squeeze/volume/relative strength), "
-        "(b) Exact Breakout/Pullback Entry Trigger (both Long trigger & Short trigger if coiled), (c) Structural Stop-Loss, (d) Target 1 & Target 2, and (e) Exact Invalidation Condition."
+        "4. REQUIRED OUTPUT SECTIONS:\n"
+        "### 1. Market Regime & Order-Flow Verdict\n"
+        "Synthesize index posture, India VIX regime, sector rotation, and whether institutions are accumulating, distributing, or coiling.\n"
+        "### 2. Top 3 High-Conviction Picks\n"
+        "For each pick, provide a clean bulleted breakdown:\n"
+        "- **Why Institutions Are Positioning Now:** Live catalyst, volume/squeeze confirmation, and Relative Strength vs. Nifty 50.\n"
+        "- **Exact Entry Trigger (₹):** Breakout or pullback entry level (include both Long and Short triggers if coiled).\n"
+        "- **Structural Stop-Loss (₹):** Exact stop level.\n"
+        "- **Profit Targets:** Target 1 (₹) and Target 2 (₹).\n"
+        "- **Invalidation Rule:** Exact condition that cancels the setup."
     ])
 
     return call_gemini_safe(api_key, prompt)
@@ -1479,30 +1491,48 @@ fast_ema, med_ema, slow_ema, lt_sma, row_meta=u_row.to_dict()
 width="stretch"
 )
 st.divider()
-with st.expander("📜 Saved Research Snapshots (Now vs. Then Comparison)", expanded=False):
-    saved_snaps, _, snap_err = load_github_snapshots(st.secrets.get("GITHUB_TOKEN", ""))
+@st.cache_data(ttl=60)
+def cached_load_snapshots(gh_token):
+    return load_github_snapshots(gh_token)
+
+with st.expander("📜 Saved Research Snapshots (Now vs. Then Comparison & Live Performance)", expanded=False):
+    saved_snaps, _, snap_err = cached_load_snapshots(st.secrets.get("GITHUB_TOKEN", ""))
     if snap_err:
         st.error(snap_err)
 
     if not saved_snaps:
-        st.info("No saved research snapshots yet. Generate an AI report above to save your first snapshot.")
+        st.info("No saved research snapshots yet. Generate an AI report in any section to save your first snapshot.")
     else:
         st.caption(f"Total Saved Snapshots: {len(saved_snaps)}")
         rev_snaps = list(reversed(saved_snaps))
         options = [
-            f"{i+1}. {s.get('timestamp_ist', 'Unknown')} — {s.get('horizon', 'General')}"
+            f"{i+1}. {s.get('timestamp_ist', 'Unknown')} | {s.get('subject', 'Market Desk')} — {s.get('horizon', 'General')}"
             for i, s in enumerate(rev_snaps)
         ]
+
+        def render_snapshot_card(snap_obj):
+            sym_tag = snap_obj.get("symbol")
+            entry_ltp = snap_obj.get("ltp_at_call")
+            if sym_tag and entry_ltp:
+                live_match = full_df[full_df["Symbol"] == sym_tag]
+                if not live_match.empty:
+                    curr_ltp = float(live_match["LTP"].iloc[0])
+                    chg_since = round(((curr_ltp - float(entry_ltp)) / float(entry_ltp)) * 100, 2)
+                    st.metric(
+                        label=f"{sym_tag} Performance Since Report",
+                        value=f"₹{curr_ltp:,.2f} (Now)",
+                        delta=f"{chg_since}% vs ₹{entry_ltp} (Then)"
+                    )
+            st.markdown(snap_obj.get("report", ""))
+
         col_a, col_b = st.columns(2)
         with col_a:
             sel_now = st.selectbox("Select Snapshot A (Latest / Now)", options, index=0, key="snap_now")
-            idx_now = options.index(sel_now)
-            st.markdown(rev_snaps[idx_now].get("report", ""))
+            render_snapshot_card(rev_snaps[options.index(sel_now)])
         with col_b:
             default_then = 1 if len(options) > 1 else 0
             sel_then = st.selectbox("Select Snapshot B (Previous / Then)", options, index=default_then, key="snap_then")
-            idx_then = options.index(sel_then)
-            st.markdown(rev_snaps[idx_then].get("report", ""))
+            render_snapshot_card(rev_snaps[options.index(sel_then)])
 st.divider()
 
 st.subheader("🔎 Universal Any-Stock Institutional AI Audit & Multibagger Radar")
@@ -1589,6 +1619,22 @@ with u_tab1:
                     except Exception as e:
                         res_text = call_gemini_safe(api_key, any_prompt)
                     st.markdown(res_text)
+                    if not res_text.startswith("⚠️"):
+                        ok_a, msg_a = save_github_snapshot(
+                            st.secrets.get("GITHUB_TOKEN", ""),
+                            {
+                                "timestamp_ist": get_ist_now().strftime("%Y-%m-%d %H:%M:%S"),
+                                "subject": f"{any_sym} ({any_side})",
+                                "symbol": any_sym,
+                                "ltp_at_call": ltp_a,
+                                "horizon": any_horizon,
+                                "report": res_text,
+                            },
+                        )
+                        if ok_a:
+                            cached_load_snapshots.clear()
+                            st.success(msg_a)
+
 
 
                     
@@ -1678,3 +1724,17 @@ with u_tab2:
                 except Exception as e:
                     radar_out = call_gemini_safe(api_key, radar_prompt)
                 st.markdown(radar_out)
+                if not radar_out.startswith("⚠️"):
+                    ok_r, msg_r = save_github_snapshot(
+                        st.secrets.get("GITHUB_TOKEN", ""),
+                        {
+                            "timestamp_ist": get_ist_now().strftime("%Y-%m-%d %H:%M:%S"),
+                            "subject": "All-NSE Radar",
+                            "horizon": radar_horizon,
+                            "report": radar_out,
+                        },
+                    )
+                    if ok_r:
+                        cached_load_snapshots.clear()
+                        st.success(msg_r)
+
