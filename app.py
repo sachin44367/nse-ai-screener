@@ -125,41 +125,68 @@ def save_github_positions(gh_token, positions_list, sha=None):
         return False, f"Sync failed: {e}"
 def load_github_snapshots(gh_token):
     if not gh_token:
-        return st.session_state.get("local_snapshots", []), None
-    url = "https://api." + "https://github.com" + f"{GITHUB_REPO}/contents/{SNAPSHOTS_PATH}"
-    headers = {"Authorization": f"Bearer {gh_token.strip()}", "Accept": "application/vnd.github+json"}
+        return st.session_state.get("local_snapshots", []), None, None
+    url = f"https://github.com{GITHUB_REPO}/contents/{SNAPSHOTS_PATH}"
+    headers = {
+        "Authorization": f"Bearer {gh_token.strip()}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
     try:
-        r = requests.get(url, headers=headers, timeout=8)
+        r = requests.get(url, headers=headers, timeout=10)
         if r.status_code == 200:
             data = r.json()
             decoded = base64.b64decode(data["content"]).decode("utf-8")
-            return json.loads(decoded), data["sha"]
-    except Exception:
-        pass
-    return [], None
+            parsed = json.loads(decoded)
+            if not isinstance(parsed, list):
+                parsed = [parsed]
+            return parsed, data["sha"], None
+        if r.status_code == 404:
+            # File does not exist yet in repo; safe to initialize fresh list
+            return [], None, None
+        return [], None, f"GitHub read error ({r.status_code}): {r.text[:120]}"
+    except Exception as e:
+        return [], None, f"Network error reading snapshots: {e}"
 
 def save_github_snapshot(gh_token, new_snapshot_dict):
-    snapshots_list, sha = load_github_snapshots(gh_token)
+    if not gh_token or not gh_token.strip():
+        local = st.session_state.get("local_snapshots", [])
+        local.append(new_snapshot_dict)
+        st.session_state["local_snapshots"] = local
+        return False, "Saved locally only (GITHUB_TOKEN missing in Streamlit Secrets)."
+
+    snapshots_list, sha, read_err = load_github_snapshots(gh_token)
+    if read_err:
+        # Abort write instead of overwriting existing history on transient failure
+        return False, f"Aborted save to protect history — {read_err}"
+
     snapshots_list.append(new_snapshot_dict)
     st.session_state["local_snapshots"] = snapshots_list
-    if not gh_token:
-        return False, "Saved locally (add GITHUB_TOKEN in Streamlit Secrets to sync to GitHub)."
-    url = "https://api." + "https://github.com" + f"{GITHUB_REPO}/contents/{SNAPSHOTS_PATH}"
-    headers = {"Authorization": f"Bearer {gh_token.strip()}", "Accept": "application/vnd.github+json"}
-    content_b64 = base64.b64encode(json.dumps(snapshots_list, indent=2, default=str).encode("utf-8")).decode("utf-8")
+
+    url = f"https://github.com{GITHUB_REPO}/contents/{SNAPSHOTS_PATH}"
+    headers = {
+        "Authorization": f"Bearer {gh_token.strip()}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    content_b64 = base64.b64encode(
+        json.dumps(snapshots_list, indent=2, default=str).encode("utf-8")
+    ).decode("utf-8")
+
     payload = {
         "message": f"Save research snapshot ({get_ist_now().strftime('%d %b %H:%M IST')})",
         "content": content_b64,
     }
     if sha:
         payload["sha"] = sha
+
     try:
-        r = requests.put(url, headers=headers, json=payload, timeout=10)
+        r = requests.put(url, headers=headers, json=payload, timeout=12)
         if r.status_code in (200, 201):
-            return True, "Research snapshot saved to GitHub!"
-        return False, f"GitHub sync error ({r.status_code}): {r.text[:120]}"
+            return True, f"Research snapshot #{len(snapshots_list)} saved to GitHub ({SNAPSHOTS_PATH})!"
+        return False, f"GitHub write error ({r.status_code}): {r.text[:150]}"
     except Exception as e:
-        return False, f"Sync failed: {e}"
+        return False, f"Network error saving snapshot: {e}"
     
 @st.cache_data(ttl=1800)
 def fetch_live_fundamentals_and_technicals(symbol_clean):
@@ -1500,9 +1527,10 @@ else:
                     },
                 )
                 if ok:
-                    st.toast(msg, icon="✅")
+                     st.success(msg)
                 else:
-                    st.warning(msg)
+                     st.warning(msg)
+
 
 st.divider()
 st.subheader("🕯️ Universal Execution Chart Inspector (with BUY/SELL Signals & Levels)")
@@ -1521,7 +1549,10 @@ width="stretch"
 )
 st.divider()
 with st.expander("📜 Saved Research Snapshots (Now vs. Then Comparison)", expanded=False):
-    saved_snaps, _ = load_github_snapshots(st.secrets.get("GITHUB_TOKEN", ""))
+    saved_snaps, _, snap_err = load_github_snapshots(st.secrets.get("GITHUB_TOKEN", ""))
+    if snap_err:
+        st.error(snap_err)
+
     if not saved_snaps:
         st.info("No saved research snapshots yet. Generate an AI report above to save your first snapshot.")
     else:
