@@ -1509,21 +1509,19 @@ else:
 
     st.divider()
     st.subheader("🤖 Institutional Proprietary Desk AI Analyst")
-    h_col1, h_col2 = st.columns(2)
-    with h_col1:
-        horizon_choice = st.selectbox(
-            "Select Strategy Horizon for Institutional AI Analysis",
-            [
-                "Pre-Breakout Coil (Big Moves Either Side)",
-                f"Scalping ({custom_interval})",
-                f"Intraday ({custom_interval})",
-                "Swing Trading (3–15 Days)",
-                "Short-Term Positional (2–8 Weeks)",
-                "Long-Term Investment (6M–3Y)"
-            ]
-        )
-    with h_col2:
-        num_picks = st.selectbox("Number of Picks", [3, 5, 8, 10], index=1, key="desk_num_picks")
+    horizon_choice = st.selectbox(
+        "Select Strategy Horizon for Institutional AI Analysis",
+        [
+            "Pre-Breakout Coil (Big Moves Either Side)",
+            f"Scalping ({custom_interval})",
+            f"Intraday ({custom_interval})",
+            "Swing Trading (3–15 Days)",
+            "Short-Term Positional (2–8 Weeks)",
+            "Long-Term Investment (6M–3Y)"
+        ],
+        key="desk_horizon_choice"
+    )
+    num_picks = st.selectbox("Number of Picks", [3, 5, 8, 10], index=1, key="desk_num_picks")
 
     if st.button(f"Generate Institutional {horizon_choice} Analysis", type="primary"):
         if not api_key:
