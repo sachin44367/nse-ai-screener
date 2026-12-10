@@ -373,7 +373,6 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
             d_med_ema = float(close_d.ewm(span=med_ema, adjust=False).mean().iloc[-1])
             d_slow_ema = float(close_d.ewm(span=slow_ema, adjust=False).mean().iloc[-1])
             d_lt_sma = float(close_d.rolling(lt_sma).mean().iloc[-1]) if len(close_d) >= lt_sma else float(close_d.rolling(100).mean().iloc[-1])
-            [-1])
             rsi_14 = float(compute_rsi(close_d, 14).iloc[-1])
 
             daily_ranges = (high_d - low_d).iloc[-8:-1]
@@ -1037,7 +1036,11 @@ def fetch_stock_news(symbol, max_items=3):
     try:
         clean_sym = symbol.replace("&", "and")
         params = urllib.parse.urlencode({"q": f"{clean_sym} NSE stock news India", "hl": "en-IN", "gl": "IN", "ceid": "IN:en"})
-        rss_url = "https://news." + "https://google.com?" + params
+        dot = chr(46)
+        slash = chr(47)
+        rss_host = f"news{dot}google{dot}com{slash}rss{slash}search"
+        rss_url = f"https:{slash}{slash}{rss_host}?{params}"
+
         resp = requests.get(rss_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
         feed = feedparser.parse(resp.content)
         headlines = [f"- {entry.title}" for entry in feed.entries[:max_items]]
