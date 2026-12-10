@@ -269,6 +269,22 @@ def compute_rsi(series, period=14):
     return 100 - (100 / (1 + rs))
 
 
+@st.cache_data(ttl=240)def get_prev_day_ohlc(df_d):
+    """Returns accurate (PDO, PDH, PDL, PDC) both during live NSE hours and after market close."""
+    today_ist = get_ist_now().date()
+    last_bar_date = df_d.index[-1].date() if hasattr(df_d.index[-1], "date") else None
+    # During live session, iloc[-1] is today's incomplete bar -> previous completed day is iloc[-2].
+    # After 15:30 IST or on weekends, iloc[-1] IS the latest completed session!
+    idx = -2 if (last_bar_date == today_ist and is_nse_market_open(get_ist_now()) and len(df_d) >= 2) else -1
+    prev_bar = df_d.iloc[idx]
+    return (
+        float(prev_bar["Open"]),
+        float(prev_bar["High"]),
+        float(prev_bar["Low"]),
+        float(prev_bar["Close"]),
+    )
+
+
 @st.cache_data(ttl=240)
 def fetch_index_context(interval):
     summary = []
@@ -282,9 +298,7 @@ def fetch_index_context(interval):
             if isinstance(df_i.columns, pd.MultiIndex):
                 df_i.columns = df_i.columns.get_level_values(0)
             if len(df_d) >= 2 and not df_i.empty:
-                pdc = float(df_d["Close"].iloc[-2])
-                pdh = float(df_d["High"].iloc[-2])
-                pdl = float(df_d["Low"].iloc[-2])
+                _, pdh, pdl, pdc = get_prev_day_ohlc(df_d)
                 ltp = float(df_i["Close"].iloc[-1])
                 chg_pct = ((ltp - pdc) / pdc) * 100
                 bias = "BULLISH (Above PDH)" if ltp > pdh else ("BEARISH (Below PDL)" if ltp < pdl else "RANGE (Inside PDH-PDL)")
@@ -346,9 +360,7 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
             high_d = df_d["High"]
             low_d = df_d["Low"]
 
-            pdc = float(close_d.iloc[-2])
-            pdh = float(high_d.iloc[-2])
-            pdl = float(low_d.iloc[-2])
+            _, pdh, pdl, pdc = get_prev_day_ohlc(df_d)
 
             tr = pd.concat([
                 high_d - low_d,
@@ -361,6 +373,7 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
             d_med_ema = float(close_d.ewm(span=med_ema, adjust=False).mean().iloc[-1])
             d_slow_ema = float(close_d.ewm(span=slow_ema, adjust=False).mean().iloc[-1])
             d_lt_sma = float(close_d.rolling(lt_sma).mean().iloc[-1]) if len(close_d) >= lt_sma else float(close_d.rolling(100).mean().iloc[-1])
+[-1])
             rsi_14 = float(compute_rsi(close_d, 14).iloc[-1])
 
             daily_ranges = (high_d - low_d).iloc[-8:-1]
@@ -555,111 +568,9 @@ def compute_bottom_up_breadth(full_df):
             "MIXED / ROTATION"
         )
     )
+    
     return grouped.sort_values(by="Avg_Chg_Pct", ascending=False).reset_index(drop=True)
 
-    if side in ("PENDING LONG", "PENDING SHORT"):
-        is_p_long = (side == "PENDING LONG")
-        ref_ltp = float(pos.get("ref_ltp", ltp))
-        wait_for_up = (entry >= ref_ltp)
-        dist_pct = round((abs(entry - ltp) / max(ltp, 1)) * 100, 2)
-        triggered = (ltp >= entry) if wait_for_up else (ltp <= entry)
-
-        if triggered:
-            action = f"🚀 ENTRY TRIGGERED ({side}): LTP ₹{ltp} reached Planned Entry ₹{entry} — Execute Trade!"
-        elif dist_pct <= 0.50:
-            action = f"🔔 ABOUT TO TRIGGER ({dist_pct}% away): Approaching Planned Entry ₹{entry} — Keep Order Ready"
-        elif (is_p_long and ltp <= init_sl) or ((not is_p_long) and ltp >= init_sl):
-            action = f"❌ SETUP INVALIDATED BEFORE ENTRY: Breached SL ₹{init_sl} — Cancel Watch"
-        else:
-            dir_word = "rise to" if wait_for_up else "drop to"
-            action = f"👀 WATCHING ({dist_pct}% away — waiting for price to {dir_word} ₹{entry})"
-
-        return {
-            "Symbol": pos["symbol"], "Side": side, "Qty": qty,
-            "Entry": entry, "LTP": ltp, "Live P&L (₹)": 0.0, "P&L %": 0.0,
-            "R-Multiple": "PENDING", "Init SL": init_sl,
-            "Smart Trailing SL": init_sl, "Orig Target": target,
-            "Revised Target": target, "Guardian Verdict": action
-        }
-
-    if side == "LONG":
-        pnl_rs = round((ltp - entry) * qty, 2)
-        pnl_pct = round(((ltp - entry) / entry) * 100, 2)
-        init_risk = max(entry - init_sl, entry * 0.003)
-        r_multiple = round((ltp - entry) / init_risk, 2)
-
-        if r_multiple >= 1.5:
-            suggested_sl = round(max(init_sl, entry + 0.5 * init_risk, min(vwap, ema_f) * 0.998), 2)
-        elif r_multiple >= 0.8:
-            suggested_sl = round(max(init_sl, entry, vwap * 0.997), 2)
-        else:
-            suggested_sl = round(max(init_sl, vwap * 0.996), 2)
-
-        if ltp <= init_sl:
-            action = "🚨 EXIT NOW: Hard Stop-Loss Hit"
-            revised_target = target
-        elif r_multiple >= 0.8 and ltp < suggested_sl:
-            action = "🛡️ EXIT NOW (PROFIT SAVE): Trailing Stop Breached"
-            revised_target = target
-        elif ltp < vwap and ltp < ema_f and pnl_rs < 0:
-            action = "⚠️ EARLY EXIT WARNING: Lost VWAP & Fast EMA"
-            revised_target = target
-        elif ltp >= target:
-            if rvol >= 1.4 and ltp > vwap and ltp > ema_f:
-                revised_target = round(ltp + 0.75 * atr_rs, 2)
-                action = f"🚀 TARGET HIT + STRONG MOMENTUM: Book 60%, Trail SL to ₹{suggested_sl} & Revise Target to ₹{revised_target}"
-            else:
-                revised_target = target
-                action = "🎯 TARGET REACHED (Momentum Slowing): Book 100% Profit Now"
-        elif r_multiple >= 1.0:
-            revised_target = round(max(target, ltp + 0.6 * atr_rs), 2)
-            action = f"✅ IN PROFIT (+{r_multiple}R): Trail SL up to ₹{suggested_sl} to lock gains"
-        else:
-            revised_target = target
-            action = f"⏳ HOLD TRADE: Structure intact above VWAP (₹{vwap})"
-    else:
-        pnl_rs = round((entry - ltp) * qty, 2)
-        pnl_pct = round(((entry - ltp) / entry) * 100, 2)
-        init_risk = max(init_sl - entry, entry * 0.003)
-        r_multiple = round((entry - ltp) / init_risk, 2)
-
-        if r_multiple >= 1.5:
-            suggested_sl = round(min(init_sl, entry - 0.5 * init_risk, max(vwap, ema_f) * 1.002), 2)
-        elif r_multiple >= 0.8:
-            suggested_sl = round(min(init_sl, entry, vwap * 1.003), 2)
-        else:
-            suggested_sl = round(min(init_sl, vwap * 1.004), 2)
-
-        if ltp >= init_sl:
-            action = "🚨 EXIT NOW: Hard Stop-Loss Hit"
-            revised_target = target
-        elif r_multiple >= 0.8 and ltp > suggested_sl:
-            action = "🛡️ EXIT NOW (PROFIT SAVE): Trailing Stop Breached"
-            revised_target = target
-        elif ltp > vwap and ltp > ema_f and pnl_rs < 0:
-            action = "⚠️ EARLY EXIT WARNING: Reclaimed VWAP & Fast EMA"
-            revised_target = target
-        elif ltp <= target:
-            if rvol >= 1.4 and ltp < vwap and ltp < ema_f:
-                revised_target = round(ltp - 0.75 * atr_rs, 2)
-                action = f"🚀 TARGET HIT + HEAVY SELLING: Book 60%, Trail SL to ₹{suggested_sl} & Revise Target to ₹{revised_target}"
-            else:
-                revised_target = target
-                action = "🎯 TARGET REACHED (Selling Slowing): Book 100% Profit Now"
-        elif r_multiple >= 1.0:
-            revised_target = round(min(target, ltp - 0.6 * atr_rs), 2)
-            action = f"✅ IN PROFIT (+{r_multiple}R): Trail SL down to ₹{suggested_sl} to lock gains"
-        else:
-            revised_target = target
-            action = f"⏳ HOLD SHORT: Structure intact below VWAP (₹{vwap})"
-
-    return {
-        "Symbol": pos["symbol"], "Side": side, "Qty": qty,
-        "Entry": entry, "LTP": ltp, "Live P&L (₹)": pnl_rs, "P&L %": pnl_pct,
-        "R-Multiple": f"{r_multiple}R", "Init SL": init_sl,
-        "Smart Trailing SL": suggested_sl, "Orig Target": target,
-        "Revised Target": revised_target, "Guardian Verdict": action
-    }
 def evaluate_active_position(pos, row, fast_ema):
     ltp = float(row["LTP"])
     vwap = float(row["VWAP"])
@@ -821,12 +732,12 @@ def compute_liquidity_and_swings(ticker, d_swing=10, w_swing=20, m_swing=63):
     if len(df_1y) < 30:
         return None
 
-    prev = df_1y.iloc[-2]
+    pdo, pdh, pdl, pdc = get_prev_day_ohlc(df_1y)
     ohlc = {
-        "PDO": round(float(prev["Open"]), 2),
-        "PDH": round(float(prev["High"]), 2),
-        "PDL": round(float(prev["Low"]), 2),
-        "PDC": round(float(prev["Close"]), 2)
+        "PDO": round(pdo, 2),
+        "PDH": round(pdh, 2),
+        "PDL": round(pdl, 2),
+        "PDC": round(pdc, 2)
     }
 
     d_len = min(int(d_swing), len(df_1y) - 1)
@@ -1126,7 +1037,8 @@ def fetch_stock_news(symbol, max_items=3):
     try:
         clean_sym = symbol.replace("&", "and")
         params = urllib.parse.urlencode({"q": f"{clean_sym} NSE stock news India", "hl": "en-IN", "gl": "IN", "ceid": "IN:en"})
-        resp = requests.get("https://" + f"google.com?{params}", headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+        rss_url = "https://news." + "https://google.com?" + params
+        resp = requests.get(rss_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
         feed = feedparser.parse(resp.content)
         headlines = [f"- {entry.title}" for entry in feed.entries[:max_items]]
         return "\n".join(headlines) if headlines else "- No major recent headlines."
@@ -1134,8 +1046,21 @@ def fetch_stock_news(symbol, max_items=3):
         return "- News unavailable."
 
 
-def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subset_df, interval, fast_ema, med_ema, slow_ema):
+def call_gemini_safe(api_key, prompt_text):
     clean_key = api_key.strip().strip('"').strip("'")
+    client = genai.Client(api_key=clean_key)
+    for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+        try:
+            return client.models.generate_content(model=model_name, contents=prompt_text).text
+        except Exception as last_err:
+            err_msg = str(last_err)
+            if "404" in err_msg or "429" in err_msg or "503" in err_msg:
+                continue
+            return f"⚠️ **Gemini API Notice:** `{err_msg}`"
+    return f"⚠️ **Gemini API Notice:** `{err_msg}`"
+
+
+def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subset_df, interval, fast_ema, med_ema, slow_ema):
     blocks = []
     for _, r in subset_df.head(6).iterrows():
         news = fetch_stock_news(r["Symbol"])
@@ -1162,11 +1087,7 @@ def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subs
         "(b) Exact Breakout/Pullback Entry Trigger (both Long trigger & Short trigger if coiled), (c) Structural Stop-Loss, (d) Target 1 & Target 2, and (e) Exact Invalidation Condition."
     ])
 
-    try:
-        client = genai.Client(api_key=clean_key)
-        return client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt).text
-    except Exception as e:
-        return f"⚠️ **Gemini API Notice:** `{e}`"
+    return call_gemini_safe(api_key, prompt)
 
 now_ist = get_ist_now()
 market_open = is_nse_market_open(now_ist)
@@ -1610,8 +1531,9 @@ with u_tab1:
                     st.error(f"Could not fetch NSE data for `{any_sym}`. Verify the exact NSE ticker symbol.")
                 else:
                     ltp_a = round(float(df_i["Close"].iloc[-1]) if not df_i.empty else float(df_d["Close"].iloc[-1]), 2)
-                    pdh_a = round(float(df_d["High"].iloc[-2]), 2)
-                    pdl_a = round(float(df_d["Low"].iloc[-2]), 2)
+                    _, pdh_raw, pdl_raw, _ = get_prev_day_ohlc(df_d)
+                    pdh_a = round(pdh_raw, 2)
+                    pdl_a = round(pdl_raw, 2)
                     ema20_a = round(float(df_d["Close"].ewm(span=med_ema, adjust=False).mean().iloc[-1]), 2)
                     ema50_a = round(float(df_d["Close"].ewm(span=slow_ema, adjust=False).mean().iloc[-1]), 2)
                     sma200_a = round(float(df_d["Close"].rolling(lt_sma).mean().iloc[-1]), 2) if len(df_d) >= lt_sma else ema50_a
@@ -1655,8 +1577,9 @@ with u_tab1:
                         vc = genai.Client(api_key=clean_k)
                         res_text = vc.models.generate_content(model="gemini-3.5-flash-lite", contents=any_prompt).text
                     except Exception as e:
-                        res_text = f"⚠️ Gemini Error: `{e}`"
+                        res_text = call_gemini_safe(api_key, any_prompt)
                     st.markdown(res_text)
+
 
                     
 with u_tab2:
@@ -1743,5 +1666,5 @@ with u_tab2:
                     vc = genai.Client(api_key=clean_k)
                     radar_out = vc.models.generate_content(model="gemini-3.5-flash-lite", contents=radar_prompt).text
                 except Exception as e:
-                    radar_out = f"⚠️ Gemini Error: `{e}`"
+                    radar_out = call_gemini_safe(api_key, radar_prompt)
                 st.markdown(radar_out)
