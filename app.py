@@ -1507,9 +1507,9 @@ else:
 st.divider()
 st.subheader("🕯️ Universal Execution Chart Inspector (with BUY/SELL Signals & Levels)")
 u1, u2 = st.columns([1, 1])
-    with u1:
+with u1:
         u_sym = st.selectbox("Select Any NSE Stock", full_df["Symbol"].sort_values().tolist(), key="univ_sym")
-    with u2:
+with u2:
         u_mode = st.selectbox("Chart Timeframe", ["Intraday (Custom Tick)", "Daily (Custom EMAs & SMA)"], key="univ_mode")
 u_row = full_df[full_df["Symbol"] == u_sym].iloc[0]
 st.plotly_chart(
