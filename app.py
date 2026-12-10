@@ -1457,10 +1457,10 @@ else:
                     custom_interval, fast_ema, med_ema, slow_ema
                 )
                 st.markdown(report)
-gh.save_research_snapshot(symbol, your_research_variable)
-st.divider()
-    st.subheader("🕯️ Universal Execution Chart Inspector (with BUY/SELL Signals & Levels)")
-    u1, u2 = st.columns([1, 1])
+                gh.save_research_snapshot(symbol, your_research_variable)
+                st.divider()
+                st.subheader("🕯️ Universal Execution Chart Inspector (with BUY/SELL Signals & Levels)")
+                u1, u2 = st.columns([1, 1])
     with u1:
         u_sym = st.selectbox("Select Any NSE Stock", full_df["Symbol"].sort_values().tolist(), key="univ_sym")
     with u2:
