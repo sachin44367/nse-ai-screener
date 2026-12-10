@@ -1130,7 +1130,7 @@ def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subs
         "4. REQUIRED OUTPUT SECTIONS:\n"
         "### 1. Market Regime & Order-Flow Verdict\n"
         "Synthesize index posture, India VIX regime, sector rotation, and whether institutions are accumulating, distributing, or coiling.\n"
-        f"### 2. Top {num_picks} High-Conviction Picks"\n"
+        f"### 2. Top {num_picks} High-Conviction Picks\n"
         "For each pick, provide a clean bulleted breakdown:\n"
         "- **Why Institutions Are Positioning Now:** Live catalyst, volume/squeeze confirmation, and Relative Strength vs. Nifty 50.\n"
         "- **Exact Entry Trigger (₹):** Breakout or pullback entry level (include both Long and Short triggers if coiled).\n"
