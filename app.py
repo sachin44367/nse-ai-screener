@@ -1500,53 +1500,7 @@ else:
                 hide_index=True
             )
 
-    st.divider()
-    st.subheader("🤖 Institutional Proprietary Desk AI Analyst")
-    horizon_choice = st.selectbox(
-        "Select Strategy Horizon for Institutional AI Analysis",
-        [
-            "Pre-Breakout Coil (Big Moves Either Side)",
-            f"Scalping ({custom_interval})",
-            f"Intraday ({custom_interval})",
-            "Swing Trading (3–15 Days)",
-            "Short-Term Positional (2–8 Weeks)",
-            "Long-Term Investment (6M–3Y)"
-        ]
-    )
-    if st.button(f"Generate Institutional {horizon_choice} Analysis", type="primary"):
-        if not api_key:
-            st.error("Please add your Gemini API key in Streamlit Secrets or the sidebar.")
-        else:
-            target_map = {
-                "Pre-Breakout Coil (Big Moves Either Side)": coil_df if not coil_df.empty else intra_df,
-                f"Scalping ({custom_interval})": scalp_df if not scalp_df.empty else intra_df,
-                f"Intraday ({custom_interval})": pd.concat([gainers_df.head(3), losers_df.head(3)], ignore_index=True),
-                "Swing Trading (3–15 Days)": swing_df if not swing_df.empty else full_df,
-                "Short-Term Positional (2–8 Weeks)": st_df if not st_df.empty else full_df,
-                "Long-Term Investment (6M–3Y)": lt_df if not lt_df.empty else full_df
-            }
-            with st.spinner(f"Running institutional order-flow & catalyst analysis for {horizon_choice}..."):
-                report = run_institutional_gemini(
-                    api_key, horizon_choice, index_df, breadth_df, target_map[horizon_choice],
-                    custom_interval, fast_ema, med_ema, slow_ema, num_picks=num_picks
-                )
-
-                st.markdown(report)
-                if not report.startswith("⚠️"):
-                    ok, msg = save_github_snapshot(
-                        st.secrets.get("GITHUB_TOKEN", ""),
-                        {
-                            "timestamp_ist": get_ist_now().strftime("%Y-%m-%d %H:%M:%S"),
-                            "horizon": horizon_choice,
-                            "report": report,
-                        },
-                    )
-                    if ok:
-                        st.success(msg)
-                    else:
-                        st.warning(msg)
-
-
+    
     st.divider()
     st.subheader("🤖 Institutional Proprietary Desk AI Analyst")
     horizon_options = (
