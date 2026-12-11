@@ -655,6 +655,11 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
                 "Long-Term Signal": long_term_sig,
                 "ADX (14)": adx_14,
                 "CLV": clv,
+                "Asym Strategy": asym_tag,
+                "Stop Loss": round(sl_level, 2),
+                "Target Price": round(target_price, 2),
+                "R:R": f"1:{rr_mult:.1f}",
+                "Qty (Shares)": suggested_qty,
             })
 
         except Exception:
@@ -1327,14 +1332,18 @@ else:
                 ]
 
             # Filter to stocks with an active qualifying signal
-            qual_mask = (
+                        asym_cond = (
                 (idx_df["Asym Strategy"] != "Standard")
-
+                if "Asym Strategy" in idx_df.columns
+                else False
+            )
+            qual_mask = (asym_cond
                 | (idx_df["Intra Setup"].str.contains("A\\+|TREND", na=False))
                 | (idx_df["Swing Signal"] != "NONE")
                 | (idx_df["Scalp Signal"] != "NONE")
                 | (idx_df["Pre-Breakout Signal"] != "NONE")
             )
+
             qual_df = idx_df[qual_mask].copy()
 
             if qual_df.empty:
