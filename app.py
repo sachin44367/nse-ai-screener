@@ -409,7 +409,7 @@ def detect_invalidation_status(today_df, ltp, vwap, pdh, pdl, orb_high, orb_low,
 
 
 @st.cache_data(ttl=240)
-def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt_sma):
+def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt_sma, max_risk_rs=1000.0):
     rows = []
     period_i = get_period_for_interval(interval)
     orb_bars = get_orb_bars_count(interval)
@@ -593,6 +593,44 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
                 long_term_sig = "CORE HOLD / BUY ON DIPS"
             else:
                 long_term_sig = "NONE"
+            # --- 1. Asymmetric Strategy Archetype Tagging ---
+            asym_strategies = []
+            if squeeze_score >= 55 and adx_14 >= 18.0 and abs(clv) >= 0.25:
+                asym_strategies.append("1. Volatility Coil")
+            if (
+                ("TREND LONG" in intra_setup or "TREND SHORT" in intra_setup)
+                and adx_14 >= 25.0
+                and abs(clv) >= 0.25
+            ):
+                asym_strategies.append("2. Strong Trend Pullback")
+            if (
+                "SWING" in swing_sig
+                and dist_52w_high >= -5.0
+                and daily_vol_ratio >= 1.3
+                and adx_14 >= 22.0
+            ):
+                asym_strategies.append("3. RS Leader Breakout")
+            asym_tag = (
+                " + ".join(asym_strategies) if asym_strategies else "Standard"
+            )
+
+            # --- 2. Automatic Risk-to-Reward & Position Sizing (Uses your sidebar max_risk_rs) ---
+            risk_per_share = abs(ltp - sl_level)
+            if risk_per_share < (ltp * 0.002):
+                risk_per_share = round(ltp * 0.003, 2)
+                sl_level = (
+                    (ltp - risk_per_share)
+                    if day_chg_pct >= 0
+                    else (ltp + risk_per_share)
+                )
+
+            rr_mult = 3.0 if "1. Volatility Coil" in asym_tag else 2.5
+            target_price = (
+                (ltp + (risk_per_share * rr_mult))
+                if day_chg_pct >= 0
+                else (ltp - (risk_per_share * rr_mult))
+            )
+            suggested_qty = max(1, int(max_risk_rs // risk_per_share))
 
             rows.append({
                 "Symbol": sym, "Sector": sector, "Ticker": ticker,
@@ -1245,7 +1283,7 @@ if not index_df.empty:
 st.divider()
 
 with st.spinner(f"Scanning {len(fno_list)} NSE stocks on {custom_interval} candles with EMA({fast_ema}/{med_ema}/{slow_ema}) & SMA({lt_sma})..."):
-    full_df = scan_institutional_engine(fno_list, custom_interval, fast_ema, med_ema, slow_ema, lt_sma)
+    full_df = scan_institutional_engine(fno_list, custom_interval, fast_ema, med_ema, slow_ema, lt_sma, max_risk_rs)
 
 if full_df.empty:
     st.warning("Market data temporarily unavailable. Click Refresh All Market Scans.")
@@ -1260,6 +1298,83 @@ else:
         b2.metric("Above VWAP", f"{vwap_c} / {len(full_df)}", f"{round((vwap_c / len(full_df)) * 100, 1)}% Bullish")
         b3.metric("Top Sector", breadth_df.iloc[0]["Sector"], f"{breadth_df.iloc[0]['Avg_Chg_Pct']}% Avg")
         st.dataframe(breadth_df, width="stretch", hide_index=True)
+        # --- Interactive Index Click-to-Filter & Stock Quick-Inspect ---
+    INDEX_SECTOR_MAP = {
+        "All F&O": None,
+        "NIFTY 50": None,
+        "BANK NIFTY": ["BANKING", "FINANCE", "FINANCIAL"],
+        "NIFTY IT": ["IT"],
+        "NIFTY AUTO": ["AUTO"],
+        "NIFTY PHARMA": ["PHARMA", "HEALTHCARE"],
+        "NIFTY METAL": ["METAL"],
+        "NIFTY ENERGY": ["ENERGY", "OIL", "POWER"],
+    }
+
+    selected_idx = st.pills(
+        "🏛️ Quick-Filter Prospective Trades by Index:",
+        options=list(INDEX_SECTOR_MAP.keys()),
+        default="All F&O",
+    )
+
+    if selected_idx and selected_idx != "All F&O":
+        with st.container(border=True):
+            st.markdown(f"### 🎯 {selected_idx} — Prospective Setups Meeting Criteria")
+            idx_df = full_df.copy()
+            target_sectors = INDEX_SECTOR_MAP[selected_idx]
+            if target_sectors and "Sector" in idx_df.columns:
+                idx_df = idx_df[
+                    idx_df["Sector"].str.upper().str.contains("|".join(target_sectors), na=False)
+                ]
+
+            # Filter to stocks with an active qualifying signal
+            qual_mask = (
+                (idx_df["Asym Strategy"] != "Standard")
+
+                | (idx_df["Intra Setup"].str.contains("A\\+|TREND", na=False))
+                | (idx_df["Swing Signal"] != "NONE")
+                | (idx_df["Scalp Signal"] != "NONE")
+                | (idx_df["Pre-Breakout Signal"] != "NONE")
+            )
+            qual_df = idx_df[qual_mask].copy()
+
+            if qual_df.empty:
+                st.info(f"No high-conviction setups currently passing ADX/CLV criteria in {selected_idx}.")
+            else:
+                display_cols = [
+                    c for c in [
+                        "Ticker", "LTP", "Day Chg %", "Asym Strategy", "Intra Setup",
+                        "Swing Signal", "ADX (14)", "CLV", "Stop Loss", "Target Price",
+                        "R:R", "Qty (Shares)"
+                    ] if c in qual_df.columns
+                ]
+                event = st.dataframe(
+                    qual_df[display_cols],
+                    width="stretch",
+                    hide_index=True,
+                    on_select="rerun",
+                    selection_mode="single-row",
+                )
+
+                # Click any stock row to open full trade card
+                selected_rows = event.selection.rows if event and hasattr(event, "selection") else []
+                if selected_rows:
+                    pick = qual_df.iloc[selected_rows[0]]
+                    st.divider()
+                    st.markdown(f"#### 📌 Deep-Dive Trade Plan: **{pick['Ticker']}** ({pick.get('Asym Strategy', 'Setup')})")
+                    m1, m2, m3, m4, m5 = st.columns(5)
+                    m1.metric("Entry / LTP", f"₹{pick['LTP']:,.2f}", f"{pick['Day Chg %']}%")
+                    m2.metric("Stop Loss", f"₹{pick['Stop Loss']:,.2f}")
+                    m3.metric("Target Price", f"₹{pick['Target Price']:,.2f}", pick.get("R:R", ""))
+                    m4.metric("Position Size", f"{pick['Qty (Shares)']} Qty", f"Risk ₹{max_risk_rs:,.0f}")
+                    m5.metric("ADX / CLV", f"{pick.get('ADX (14)', 0)} / {pick.get('CLV', 0)}")
+                    st.caption(
+                        f"**Signals:** Intraday: `{pick.get('Intra Setup', 'N/A')}` | "
+                        f"Swing: `{pick.get('Swing Signal', 'NONE')}` | "
+                        f"Coil: `{pick.get('Pre-Breakout Signal', 'NONE')}` — "
+                        f"Use the **🤖 AI Analyst** below or other tabs for multi-timeframe charts and deeper order-book checks."
+                    )
+                else:
+                    st.caption("👆 Click any stock row above to expand its full Entry, Stop Loss, Target, Qty & Signal breakdown.")
 
     tab_guard, tab_coil, tab_idx, tab_scalp, tab_intra, tab_swing, tab_short, tab_long = st.tabs([
         "🛡️ Active Position Guardian",
