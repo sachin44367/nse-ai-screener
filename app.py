@@ -300,7 +300,42 @@ def compute_rsi(series, period=14):
     rs = gain / loss.replace(0, np.nan)
     return 100 - (100 / (1 + rs))
 
+def compute_adx(high_s, low_s, close_s, period=14):
+  """Compute Wilder's ADX (Average Directional Index) from High, Low, Close series."""
+  up_move = high_s.diff()
+  down_move = -low_s.diff()
 
+  plus_dm = up_move.where((up_move > down_move) & (up_move > 0), 0.0)
+  minus_dm = down_move.where((down_move > up_move) & (down_move > 0), 0.0)
+
+  tr = pd.concat(
+      [
+          high_s - low_s,
+          (high_s - close_s.shift()).abs(),
+          (low_s - close_s.shift()).abs(),
+      ],
+      axis=1,
+  ).max(axis=1)
+
+  alpha = 1.0 / period
+  atr = tr.ewm(alpha=alpha, adjust=False).mean()
+  plus_di = 100.0 * (plus_dm.ewm(alpha=alpha, adjust=False).mean() / atr)
+  minus_di = 100.0 * (minus_dm.ewm(alpha=alpha, adjust=False).mean() / atr)
+
+  dx = (
+      100.0
+      * (plus_di - minus_di).abs()
+      / (plus_di + minus_di).replace(0, np.nan)
+  )
+  adx = dx.ewm(alpha=alpha, adjust=False).mean()
+  return adx
+
+def compute_clv(high_val, low_val, close_val):
+  """Compute Close Location Value (CLV) in range [-1.0, +1.0]."""
+  hl_range = high_val - low_val
+  if hl_range == 0 or pd.isna(hl_range):
+    return 0.0
+  return ((close_val - low_val) - (high_val - close_val)) / hl_range
 @st.cache_data(ttl=240)
 def get_prev_day_ohlc(df_d):
     """Returns accurate (PDO, PDH, PDL, PDC) both during live NSE hours and after market close."""
