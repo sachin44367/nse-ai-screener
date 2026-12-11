@@ -615,6 +615,15 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
             )
 
             # --- 2. Automatic Risk-to-Reward & Position Sizing (Uses your sidebar max_risk_rs) ---
+            if "COILED" in pre_breakout_bias or "WATCH" in intra_setup:
+             entry_price = round(
+                 max(pdh, orb_high)
+                 if day_chg_pct >= 0
+                 else min(pdl, orb_low),
+                 2,
+             )
+            else:
+             entry_price = round(ltp, 2)
             risk_per_share = abs(ltp - sl_level)
             if risk_per_share < (ltp * 0.002):
                 risk_per_share = round(ltp * 0.003, 2)
@@ -656,6 +665,7 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
                 "ADX (14)": adx_14,
                 "CLV": clv,
                 "Asym Strategy": asym_tag,
+                "Entry Price": entry_price,
                 "Stop Loss": round(sl_level, 2),
                 "Target Price": round(target_price, 2),
                 "R:R": f"1:{rr_mult:.1f}",
@@ -1188,8 +1198,6 @@ def call_gemini_safe(api_key, prompt_text):
                 break
     return f"⚠️ **Gemini API Notice:** `{last_err}`"
 
-
-
 def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subset_df, interval, fast_ema, med_ema, slow_ema, num_picks=5):
     blocks = []
     candidate_limit = min(len(subset_df), max(num_picks * 2, 6))
@@ -1197,8 +1205,13 @@ def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subs
         news = fetch_stock_news(r["Symbol"])
         blocks.append(
             f"STOCK: {r['Symbol']} ({r['Sector']}) | LTP: Rs {r['LTP']} | Day: {r['Day Chg %']}% | "
-            f"1M: {r['1M Ret %']}% | 6M: {r['6M Ret %']}% | RSI: {r['RSI (14)']} | ATR: {r['ATR %']}%\n"
+            f"1M: {r['1M Ret %']}% | 6M: {r['6M Ret %']}% | RSI: {r['RSI (14)']} | ATR: {r['ATR %']}% | "
+            f"ADX(14): {r.get('ADX (14)', 'N/A')} | CLV: {r.get('CLV', 'N/A')}\n"
+            f"Asymmetric Strategy Archetype: {r.get('Asym Strategy', 'Standard')} | "
             f"Pre-Breakout Compression -> Score: {r['Squeeze Score']}/100 ({r['Pre-Breakout Signal']})\n"
+            f"Pre-Calculated Risk Plan -> Entry Trigger: Rs {r.get('Entry Price', r['LTP'])}, "
+            f"Stop Loss: Rs {r.get('Stop Loss', r['Suggested SL'])}, Target: Rs {r.get('Target Price', 'N/A')}, "
+            f"R:R: {r.get('R:R', '1:2.5')}, Suggested Qty: {r.get('Qty (Shares)', 'N/A')} shares\n"
             f"Levels -> PDH: Rs {r['PDH']}, PDL: Rs {r['PDL']}, VWAP: Rs {r['VWAP']}, "
             f"EMA{fast_ema}: Rs {r[f'Intraday EMA{fast_ema}']}, Daily EMA{med_ema}: Rs {r[f'Daily EMA{med_ema}']}, Daily EMA{slow_ema}: Rs {r[f'Daily EMA{slow_ema}']}\n"
             f"Volume -> RVOL: {r['RVOL']}x, {interval} Bar Spike: {r['Bar Spike']}x, 20D Vol Ratio: {r['Daily Vol Ratio']}x\n"
@@ -1208,14 +1221,15 @@ def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subs
 
     _, vix_regime, nifty_1m_ret = get_vix_and_nifty_bench()
     curr_dt_str = get_ist_now().strftime("%d %B %Y, %I:%M %p IST")
-            
-    f"### 2. Top {num_picks} High-Conviction Picks\n"
-    f"Select the best {num_picks} setups from the candidates above. For each pick, provide a clean bulleted breakdown:\n" 
+
     prompt = "\n\n".join([
         f"Current Date & Time: {curr_dt_str}.",
         f"Deliver a direct, institutional-grade NSE equity market analysis and actionable trade plan for **{horizon_choice}** using {interval} candles and EMA({fast_ema}/{med_ema}/{slow_ema}).",
-        "STRICT FORMATTING RULES:\n"
+        "STRICT INSTITUTIONAL DESK RULES:\n"
         "- Start directly with **1. Market Regime & Order-Flow Verdict**. Do NOT write 'TO:', 'FROM:', 'DATE:', 'MEMO', or 'INSTITUTIONAL DESK BRIEFING' headers.\n"
+        "- SINGLE DIRECTIONAL BIAS ONLY: Commit to ONE clear direction (either LONG or SHORT) per stock based on VWAP, EMA alignment, Day Chg %, and CLV sign (+CLV = LONG only, -CLV = SHORT only). NEVER output two-sided 'Long above X / Short below Y' hedging.\n"
+        "- CONFLUENCE & R:R GATE: Prioritize stocks tagged under 'Asymmetric Strategy Archetype' (1. Volatility Coil, 2. Strong Trend Pullback, 3. RS Leader Breakout) with ADX(14) >= 20 and |CLV| >= 0.25. Reject weak/choppy candidates with ADX < 18.\n"
+        "- EXACT EXECUTION LEVELS: Use the pre-calculated Entry Trigger, Stop Loss, Target, R:R, and Suggested Qty from the candidate data.\n"
         f"- Anchor all dates, levels, and catalysts strictly to live market data as of {curr_dt_str}.",
         f"VOLATILITY & BENCHMARK REGIME: {vix_regime} | Nifty 50 1M Return: {nifty_1m_ret}%",
         "1. TOP-DOWN INDEX REGIME:", index_df[["Index", "LTP", "Change %", "PDH", "PDL", "Bias"]].to_string(index=False),
@@ -1226,14 +1240,16 @@ def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subs
         "Synthesize index posture, India VIX regime, sector rotation, and whether institutions are accumulating, distributing, or coiling.\n"
         f"### 2. Top {num_picks} High-Conviction Picks\n"
         "For each pick, provide a clean bulleted breakdown:\n"
+        "- **Direction & Archetype:** LONG or SHORT + Asymmetric Strategy tag, ADX(14), and CLV reading.\n"
         "- **Why Institutions Are Positioning Now:** Live catalyst, volume/squeeze confirmation, and Relative Strength vs. Nifty 50.\n"
-        "- **Exact Entry Trigger (₹):** Breakout or pullback entry level (include both Long and Short triggers if coiled).\n"
-        "- **Structural Stop-Loss (₹):** Exact stop level.\n"
-        "- **Profit Targets:** Target 1 (₹) and Target 2 (₹).\n"
+        "- **Exact Entry Trigger (₹):** Single directional entry trigger price.\n"
+        "- **Structural Stop-Loss (₹) & Position Size:** Exact stop level and Suggested Qty.\n"
+        "- **Profit Targets & R:R:** Target 1 (₹), Target 2 (₹), and Risk-to-Reward ratio.\n"
         "- **Invalidation Rule:** Exact condition that cancels the setup."
     ])
 
     return call_gemini_safe(api_key, prompt)
+
 
 now_ist = get_ist_now()
 market_open = is_nse_market_open(now_ist)
@@ -1322,8 +1338,8 @@ else:
     )
 
     if selected_idx and selected_idx != "All F&O":
-        with st.container(border=True):
-            st.markdown(f"### 🎯 {selected_idx} — Prospective Setups Meeting Criteria")
+       with st.container(border=True):
+            st.markdown(f"### 🎯 {selected_idx} — High-Conviction Asymmetric Setups")
             idx_df = full_df.copy()
             target_sectors = INDEX_SECTOR_MAP[selected_idx]
             if target_sectors and "Sector" in idx_df.columns:
@@ -1331,59 +1347,64 @@ else:
                     idx_df["Sector"].str.upper().str.contains("|".join(target_sectors), na=False)
                 ]
 
-            # Filter to stocks with an active qualifying signal
-            asym_cond = (
-                (idx_df["Asym Strategy"] != "Standard")
-                if "Asym Strategy" in idx_df.columns
-                else False
-            )
-            qual_mask = (asym_cond
-                | (idx_df["Intra Setup"].str.contains("A\\+|TREND", na=False))
+            # Strict institutional gate: requires ADX >= 20, |CLV| >= 0.25, and an active trigger
+            adx_ok = (idx_df["ADX (14)"] >= 20.0) if "ADX (14)" in idx_df.columns else True
+            clv_ok = (idx_df["CLV"].abs() >= 0.25) if "CLV" in idx_df.columns else True
+            asym_ok = (idx_df["Asym Strategy"] != "Standard") if "Asym Strategy" in idx_df.columns else False
+
+            active_sig = (
+                asym_ok
+
+                | idx_df["Intra Setup"].str.contains("A\\+|TREND", na=False)
                 | (idx_df["Swing Signal"] != "NONE")
                 | (idx_df["Scalp Signal"] != "NONE")
                 | (idx_df["Pre-Breakout Signal"] != "NONE")
             )
+            qual_df = idx_df[adx_ok & clv_ok & active_sig].copy()
 
-            qual_df = idx_df[qual_mask].copy()
+            # Sort highest conviction first (Asymmetric setups + highest ADX)
+            if "Asym Strategy" in qual_df.columns and "ADX (14)" in qual_df.columns:
+                qual_df["_rank"] = (qual_df["Asym Strategy"] != "Standard").astype(int) * 100 + qual_df["ADX (14)"]
+                qual_df = qual_df.sort_values("_rank", ascending=False).drop(columns=["_rank"])
 
             if qual_df.empty:
-                st.info(f"No high-conviction setups currently passing ADX/CLV criteria in {selected_idx}.")
+                st.info(f"No high-conviction setups currently pass ADX ≥ 20 & |CLV| ≥ 0.25 in {selected_idx}.")
             else:
                 display_cols = [
                     c for c in [
-                        "Ticker", "LTP", "Day Chg %", "Asym Strategy", "Intra Setup",
-                        "Swing Signal", "ADX (14)", "CLV", "Stop Loss", "Target Price",
-                        "R:R", "Qty (Shares)"
+                        "Symbol", "Asym Strategy", "Intra Setup", "LTP", "Entry Price",
+                        "Stop Loss", "Target Price", "R:R", "Qty (Shares)", "ADX (14)", "CLV"
                     ] if c in qual_df.columns
                 ]
+
+                def highlight_top_conviction(row):
+                    if str(row.get("Asym Strategy", "Standard")) != "Standard":
+                        return ["background-color: rgba(16, 185, 129, 0.18); font-weight: 600"] * len(row)
+                    return [""] * len(row)
+
+                styled_qual = qual_df[display_cols].style.apply(highlight_top_conviction, axis=1)
                 event = st.dataframe(
-                    qual_df[display_cols],
+                    styled_qual,
                     width="stretch",
                     hide_index=True,
                     on_select="rerun",
                     selection_mode="single-row",
                 )
 
-                # Click any stock row to open full trade card
                 selected_rows = event.selection.rows if event and hasattr(event, "selection") else []
                 if selected_rows:
                     pick = qual_df.iloc[selected_rows[0]]
                     st.divider()
-                    st.markdown(f"#### 📌 Deep-Dive Trade Plan: **{pick['Ticker']}** ({pick.get('Asym Strategy', 'Setup')})")
-                    m1, m2, m3, m4, m5 = st.columns(5)
-                    m1.metric("Entry / LTP", f"₹{pick['LTP']:,.2f}", f"{pick['Day Chg %']}%")
-                    m2.metric("Stop Loss", f"₹{pick['Stop Loss']:,.2f}")
-                    m3.metric("Target Price", f"₹{pick['Target Price']:,.2f}", pick.get("R:R", ""))
-                    m4.metric("Position Size", f"{pick['Qty (Shares)']} Qty", f"Risk ₹{max_risk_rs:,.0f}")
-                    m5.metric("ADX / CLV", f"{pick.get('ADX (14)', 0)} / {pick.get('CLV', 0)}")
-                    st.caption(
-                        f"**Signals:** Intraday: `{pick.get('Intra Setup', 'N/A')}` | "
-                        f"Swing: `{pick.get('Swing Signal', 'NONE')}` | "
-                        f"Coil: `{pick.get('Pre-Breakout Signal', 'NONE')}` — "
-                        f"Use the **🤖 AI Analyst** below or other tabs for multi-timeframe charts and deeper order-book checks."
-                    )
+                    st.markdown(f"#### 📌 Deep-Dive Trade Plan: **{pick['Symbol']}** ({pick.get('Asym Strategy', 'Setup')})")
+                    m1, m2, m3, m4, m5, m6 = st.columns(6)
+                    m1.metric("Current LTP", f"₹{pick['LTP']:,.2f}", f"{pick['Day Chg %']}%")
+                    m2.metric("Entry Trigger", f"₹{pick.get('Entry Price', pick['LTP']):,.2f}")
+                    m3.metric("Stop Loss", f"₹{pick['Stop Loss']:,.2f}")
+                    m4.metric("Target Price", f"₹{pick['Target Price']:,.2f}", pick.get("R:R", ""))
+                    m5.metric("Position Size", f"{pick['Qty (Shares)']} Qty", f"Risk ₹{max_risk_rs:,.0f}")
+                    m6.metric("ADX / CLV", f"{pick.get('ADX (14)', 0)} / {pick.get('CLV', 0)}")
                 else:
-                    st.caption("👆 Click any stock row above to expand its full Entry, Stop Loss, Target, Qty & Signal breakdown.")
+                    st.caption("🟢 Highlighted rows = Top Asymmetric Conviction (1:2.5 to 1:3 R:R). Click any row to expand its full trade card.")
 
     tab_guard, tab_coil, tab_idx, tab_scalp, tab_intra, tab_swing, tab_short, tab_long = st.tabs([
         "🛡️ Active Position Guardian",
