@@ -442,6 +442,9 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
             d_slow_ema = float(close_d.ewm(span=slow_ema, adjust=False).mean().iloc[-1])
             d_lt_sma = float(close_d.rolling(lt_sma).mean().iloc[-1]) if len(close_d) >= lt_sma else float(close_d.rolling(100).mean().iloc[-1])
             rsi_14 = float(compute_rsi(close_d, 14).iloc[-1])
+            adx_14 = round(float(compute_adx(high_d, low_d, close_d, 14).iloc[-1]), 1)
+            if pd.isna(adx_14):
+                adx_14 = 0.0
 
             daily_ranges = (high_d - low_d).iloc[-8:-1]
             yest_range = float(daily_ranges.iloc[-1])
@@ -473,6 +476,10 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
 
             ltp = float(today_df["Close"].iloc[-1])
             day_chg_pct = ((ltp - pdc) / pdc) * 100
+            last_high = float(today_df["High"].iloc[-1])
+            last_low = float(today_df["Low"].iloc[-1])
+            clv = round(float(compute_clv(last_high, last_low, ltp)), 2)
+
             tp = (today_df["High"] + today_df["Low"] + today_df["Close"]) / 3
             cum_vol = today_df["Volume"].cumsum()
             if float(cum_vol.iloc[-1]) == 0:
@@ -537,32 +544,33 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
             )
 
             if day_chg_pct >= 0:
-                if ltp > pdh and ltp > vwap and ltp > orb_high:
+                if ltp > pdh and ltp > vwap and ltp > orb_high and adx_14 >= 20.0 and clv >= 0.25:
                     intra_setup = "A+ LONG (PDH+ORB+VWAP)"
                     sl_level = max(pdh, vwap) * 0.997
-                elif ltp > vwap and ltp > i_fast_ema:
+                elif ltp > vwap and ltp > i_fast_ema and adx_14 >= 18.0 and clv >= 0.0:
                     intra_setup = f"TREND LONG (>VWAP & EMA{fast_ema})"
                     sl_level = vwap * 0.996
                 else:
                     intra_setup = "WATCH LONG"
                     sl_level = vwap * 0.996
             else:
-                if ltp < pdl and ltp < vwap and ltp < orb_low:
+                if ltp < pdl and ltp < vwap and ltp < orb_low and adx_14 >= 20.0 and clv <= -0.25:
                     intra_setup = "A+ SHORT (PDL+ORB+VWAP)"
                     sl_level = min(pdl, vwap) * 1.003
-                elif ltp < vwap and ltp < i_fast_ema:
+                elif ltp < vwap and ltp < i_fast_ema and adx_14 >= 18.0 and clv <= 0.0:
                     intra_setup = f"TREND SHORT (<VWAP & EMA{fast_ema})"
                     sl_level = vwap * 1.004
                 else:
                     intra_setup = "WATCH SHORT"
                     sl_level = vwap * 1.004
 
-            if vol_spike >= 2.0 and ltp > vwap and ltp > i_fast_ema:
+            if vol_spike >= 2.0 and ltp > vwap and ltp > i_fast_ema and clv >= 0.30:
                 scalp_sig = f"SCALP BUY ({interval} Spike + >EMA{fast_ema})"
-            elif vol_spike >= 2.0 and ltp < vwap and ltp < i_fast_ema:
+            elif vol_spike >= 2.0 and ltp < vwap and ltp < i_fast_ema and clv <= -0.30:
                 scalp_sig = f"SCALP SELL ({interval} Spike + <EMA{fast_ema})"
             else:
                 scalp_sig = "NONE"
+
 
             if ltp > d_med_ema > d_slow_ema and 52 <= rsi_14 <= 74 and (ltp >= high_10d * 0.995 or daily_vol_ratio >= 1.3):
                 swing_sig = f"SWING BUY (10d Breakout + EMA{med_ema}>{slow_ema})"
@@ -606,7 +614,11 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
                 "Squeeze Score": squeeze_score, "Pre-Breakout Signal": pre_breakout_bias,
                 "Intra Setup": intra_setup, "Scalp Signal": scalp_sig,
                 "Swing Signal": swing_sig, "Short-Term Signal": short_term_sig,
-                "Long-Term Signal": long_term_sig
+                "Long-Term Signal": long_term_sig,
+                "ADX (14)": adx_14,
+                "CLV": clv,
+            })
+
             })
         except Exception:
             continue
