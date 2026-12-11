@@ -619,7 +619,6 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
                 "CLV": clv,
             })
 
-            })
         except Exception:
             continue
     return pd.DataFrame(rows)
