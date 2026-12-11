@@ -1347,42 +1347,118 @@ else:
                     idx_df["Sector"].str.upper().str.contains("|".join(target_sectors), na=False)
                 ]
 
-            # Strict institutional gate: requires ADX >= 20, |CLV| >= 0.25, and an active trigger
-            adx_ok = (idx_df["ADX (14)"] >= 20.0) if "ADX (14)" in idx_df.columns else True
-            clv_ok = (idx_df["CLV"].abs() >= 0.25) if "CLV" in idx_df.columns else True
-            asym_ok = (idx_df["Asym Strategy"] != "Standard") if "Asym Strategy" in idx_df.columns else False
-
-            active_sig = (
-                asym_ok
-
-                | idx_df["Intra Setup"].str.contains("A\\+|TREND", na=False)
-                | (idx_df["Swing Signal"] != "NONE")
-                | (idx_df["Scalp Signal"] != "NONE")
-                | (idx_df["Pre-Breakout Signal"] != "NONE")
+            # Strict institutional gate: requires ADX >= 20, |CLV| >= 0.25, and an active trigger            # Strict institutional alignment: ADX >= 25 & |CLV| >= 0.40 (or 2+ strategies with ADX >= 22)
+            has_multi = (
+                idx_df["Asym Strategy"].str.contains("\\+", na=False)
+                if "Asym Strategy" in idx_df.columns
+                else False
             )
-            qual_df = idx_df[adx_ok & clv_ok & active_sig].copy()
+            asym_ok = (
+                (idx_df["Asym Strategy"] != "Standard")
+                if "Asym Strategy" in idx_df.columns
+                else False
+            )
+            strict_align = (
+                (idx_df["ADX (14)"] >= 25.0) & (idx_df["CLV"].abs() >= 0.40)
+                if ("ADX (14)" in idx_df.columns and "CLV" in idx_df.columns)
+                else True
+            )
+            combo_align = (
+                has_multi
+                & (idx_df["ADX (14)"] >= 22.0)
+                & (idx_df["CLV"].abs() >= 0.30)
+                if ("ADX (14)" in idx_df.columns and "CLV" in idx_df.columns)
+                else False
+            )
 
-            # Sort highest conviction first (Asymmetric setups + highest ADX)
-            if "Asym Strategy" in qual_df.columns and "ADX (14)" in qual_df.columns:
-                qual_df["_rank"] = (qual_df["Asym Strategy"] != "Standard").astype(int) * 100 + qual_df["ADX (14)"]
-                qual_df = qual_df.sort_values("_rank", ascending=False).drop(columns=["_rank"])
+            qual_df = idx_df[asym_ok & (strict_align | combo_align)].copy()
+
+            # Rank by Conviction Score (2+ strategies first, then ADX + CLV strength)
+            if not qual_df.empty:
+                multi_bonus = (
+                    qual_df["Asym Strategy"].str.contains("\\+", na=False).astype(int)
+                    * 40
+                )
+                active_bonus = (
+                    ~qual_df["Intra Setup"].str.contains("WATCH", na=False)
+                ).astype(int) * 25
+                qual_df["Conviction"] = (
+                    multi_bonus
+                    + active_bonus
+                    + qual_df["ADX (14)"]
+                    + (qual_df["CLV"].abs() * 20)
+                ).round(1)
+                qual_df = (
+                    qual_df.sort_values("Conviction", ascending=False)
+                    .head(8)
+                    .reset_index(drop=True)
+                )
 
             if qual_df.empty:
-                st.info(f"No high-conviction setups currently pass ADX ≥ 20 & |CLV| ≥ 0.25 in {selected_idx}.")
+                st.info(
+                    f"No setups currently meet ADX ≥ 25 & |CLV| ≥ 0.40 in {selected_idx}."
+                )
             else:
                 display_cols = [
-                    c for c in [
-                        "Symbol", "Asym Strategy", "Intra Setup", "LTP", "Entry Price",
-                        "Stop Loss", "Target Price", "R:R", "Qty (Shares)", "ADX (14)", "CLV"
-                    ] if c in qual_df.columns
+                    c
+                    for c in [
+                        "Symbol",
+                        "Conviction",
+                        "Asym Strategy",
+                        "Intra Setup",
+                        "LTP",
+                        "Entry Price",
+                        "Stop Loss",
+                        "Target Price",
+                        "R:R",
+                        "Qty (Shares)",
+                        "ADX (14)",
+                        "CLV",
+                    ]
+                    if c in qual_df.columns
                 ]
 
-                def highlight_top_conviction(row):
-                    if str(row.get("Asym Strategy", "Standard")) != "Standard":
-                        return ["background-color: rgba(16, 185, 129, 0.18); font-weight: 600"] * len(row)
-                    return [""] * len(row)
+                def color_long_short_orange_rows(row):
+                    setup_txt = (
+                        str(row.get("Intra Setup", ""))
+                        + " "
+                        + str(row.get("Swing Signal", ""))
+                    )
+                    clv_val = float(row.get("CLV", 0))
+                    is_watch = "WATCH" in setup_txt
+                    is_long_sig = ("LONG" in setup_txt or "BUY" in setup_txt) and clv_val >= 0.40
+                    is_short_sig = ("SHORT" in setup_txt or "SELL" in setup_txt) and clv_val <= -0.40
 
-                styled_qual = qual_df[display_cols].style.apply(highlight_top_conviction, axis=1)
+                    # Orange: WATCH setup or conflicting signal vs CLV direction
+                    if is_watch or (not is_long_sig and not is_short_sig):
+                        return [
+                            "background-color: rgba(245, 158, 11, 0.22); font-weight: 600"
+                        ] * len(row)
+                    if is_short_sig:
+                        return [
+                            "background-color: rgba(239, 68, 68, 0.20); font-weight: 600"
+                        ] * len(row)
+                    return [
+                        "background-color: rgba(16, 185, 129, 0.20); font-weight: 600"
+                    ] * len(row)
+
+                styled_qual = (
+                    qual_df[display_cols]
+                    .style.apply(color_long_short_orange_rows, axis=1)
+                    .format(
+                        {
+                            "Conviction": "{:.1f}",
+                            "LTP": "{:.2f}",
+                            "Entry Price": "{:.2f}",
+                            "Stop Loss": "{:.2f}",
+                            "Target Price": "{:.2f}",
+                            "ADX (14)": "{:.1f}",
+                            "CLV": "{:.2f}",
+                        },
+                        na_rep="-",
+                    )
+                )
+
                 event = st.dataframe(
                     styled_qual,
                     width="stretch",
@@ -1391,20 +1467,47 @@ else:
                     selection_mode="single-row",
                 )
 
-                selected_rows = event.selection.rows if event and hasattr(event, "selection") else []
+                selected_rows = (
+                    event.selection.rows
+                    if event and hasattr(event, "selection")
+                    else []
+                )
                 if selected_rows:
                     pick = qual_df.iloc[selected_rows[0]]
                     st.divider()
-                    st.markdown(f"#### 📌 Deep-Dive Trade Plan: **{pick['Symbol']}** ({pick.get('Asym Strategy', 'Setup')})")
+                    st.markdown(
+                        f"#### 📌 Deep-Dive Trade Plan: **{pick['Symbol']}** ({pick.get('Asym Strategy', 'Setup')})"
+                    )
                     m1, m2, m3, m4, m5, m6 = st.columns(6)
-                    m1.metric("Current LTP", f"₹{pick['LTP']:,.2f}", f"{pick['Day Chg %']}%")
-                    m2.metric("Entry Trigger", f"₹{pick.get('Entry Price', pick['LTP']):,.2f}")
+                    m1.metric(
+                        "Current LTP",
+                        f"₹{pick['LTP']:,.2f}",
+                        f"{pick['Day Chg %']}%",
+                    )
+                    m2.metric(
+                        "Entry Trigger",
+                        f"₹{pick.get('Entry Price', pick['LTP']):,.2f}",
+                    )
                     m3.metric("Stop Loss", f"₹{pick['Stop Loss']:,.2f}")
-                    m4.metric("Target Price", f"₹{pick['Target Price']:,.2f}", pick.get("R:R", ""))
-                    m5.metric("Position Size", f"{pick['Qty (Shares)']} Qty", f"Risk ₹{max_risk_rs:,.0f}")
-                    m6.metric("ADX / CLV", f"{pick.get('ADX (14)', 0)} / {pick.get('CLV', 0)}")
+                    m4.metric(
+                        "Target Price",
+                        f"₹{pick['Target Price']:,.2f}",
+                        pick.get("R:R", ""),
+                    )
+                    m5.metric(
+                        "Position Size",
+                        f"{pick['Qty (Shares)']} Qty",
+                        f"Risk ₹{max_risk_rs:,.0f}",
+                    )
+                    m6.metric(
+                        "ADX / CLV",
+                        f"{pick.get('ADX (14)', 0)} / {pick.get('CLV', 0)}",
+                    )
                 else:
-                    st.caption("🟢 Highlighted rows = Top Asymmetric Conviction (1:2.5 to 1:3 R:R). Click any row to expand its full trade card.")
+                    st.caption(
+                        "🟢 Green = Confirmed Long (ADX ≥ 25, CLV ≥ +0.40) | 🔴 Red = Confirmed Short (ADX ≥ 25, CLV ≤ -0.40) | 🟠 Orange = Watch / Wait for Entry Trigger"
+                    )
+
 
     tab_guard, tab_coil, tab_idx, tab_scalp, tab_intra, tab_swing, tab_short, tab_long = st.tabs([
         "🛡️ Active Position Guardian",
