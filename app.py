@@ -1332,7 +1332,7 @@ else:
                 ]
 
             # Filter to stocks with an active qualifying signal
-                        asym_cond = (
+            asym_cond = (
                 (idx_df["Asym Strategy"] != "Standard")
                 if "Asym Strategy" in idx_df.columns
                 else False
