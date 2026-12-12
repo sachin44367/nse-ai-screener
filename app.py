@@ -720,22 +720,9 @@ for ticker in tickers:
             continue
     return pd.DataFrame(rows)
 
+
 def compute_bottom_up_breadth(full_df):
     if full_df.empty:
-    if not full_df.empty and "Symbol" in full_df.columns:
-      st.session_state["last_good_df"] = full_df.copy()
-      st.session_state["last_good_time"] = get_ist_now().strftime("%I:%M %p IST")
-    elif (
-        "last_good_df" in st.session_state
-        and not st.session_state["last_good_df"].empty    
-    ):
-      full_df = st.session_state["last_good_df"].copy()
-      st.warning(
-          "⚠️ Live Yahoo Finance feed briefly throttled — displaying last"
-          " verified scan from"
-          f" **{st.session_state.get('last_good_time', 'earlier')}**."
-      )
-
         return pd.DataFrame()
     grouped = full_df.groupby("Sector").agg(
         Stocks=("Symbol", "count"),
@@ -1432,6 +1419,16 @@ st.divider()
 
 with st.spinner(f"Scanning {len(fno_list)} NSE stocks on {custom_interval} candles with EMA({fast_ema}/{med_ema}/{slow_ema}) & SMA({lt_sma})..."):
     full_df = scan_institutional_engine(fno_list, custom_interval, fast_ema, med_ema, slow_ema, lt_sma, max_risk_rs)
+
+if not full_df.empty and "Symbol" in full_df.columns:
+    st.session_state["last_good_df"] = full_df.copy()
+    st.session_state["last_good_time"] = get_ist_now().strftime("%I:%M %p IST")
+elif "last_good_df" in st.session_state and not st.session_state["last_good_df"].empty:
+    full_df = st.session_state["last_good_df"].copy()
+    st.warning(
+        f"⚠️ Live Yahoo Finance feed briefly throttled — displaying last verified scan from "
+        f"**{st.session_state.get('last_good_time', 'earlier')}**."
+    )
 
 if full_df.empty:
     st.warning("Market data temporarily unavailable. Click Refresh All Market Scans.")
