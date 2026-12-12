@@ -952,16 +952,14 @@ def compute_liquidity_and_swings(ticker, d_swing=10, w_swing=20, m_swing=63):
 def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, med_ema, slow_ema, lt_sma, row_meta=None, pos_overlay=None):
     from plotly.subplots import make_subplots
 
-    # Row 1: Indicator & Overlay Toggles
     c1, c2, c3, c4, c5, c6 = st.columns(6)
     show_bb = c1.checkbox("Bollinger (20,2)", value=True, key=f"bb_{label_name}_{timeframe_mode}")
     show_st = c2.checkbox("Supertrend", value=True, key=f"st_{label_name}_{timeframe_mode}")
     show_rsi = c3.checkbox("RSI (14)", value=True, key=f"rsi_{label_name}_{timeframe_mode}")
     show_ohlc = c4.checkbox("Prev Day OHLC", value=True, key=f"ohlc_{label_name}_{timeframe_mode}")
     show_liq = c5.checkbox("Liquidity & Swings", value=True, key=f"liq_{label_name}_{timeframe_mode}")
-    level_horizon = c6.selectbox("Action Levels", ["Intraday", "Scalping", "Swing (3-15D)", "Short-Term (2-8W)", "Long-Term (6M-3Y)"], key=f"lvl_{label_name}_{timeframe_mode}")
+    level_horizon = c6.selectbox("Action Levels", ["Screener Aligned", "Intraday", "Scalping", "Swing (3-15D)", "Short-Term (2-8W)", "Long-Term (6M-3Y)"], key=f"lvl_{label_name}_{timeframe_mode}")
 
-    # Row 2: Custom Swing Lookbacks & Time Zoom Window
     z1, z2, z3, z4 = st.columns(4)
     zoom_window = z1.selectbox(
         "Zoom Time Window",
@@ -969,10 +967,10 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         key=f"zoom_{label_name}_{timeframe_mode}"
     )
     d_swing = z2.number_input("Short Swing (Days)", min_value=3, max_value=30, value=10, step=1, key=f"dsw_{label_name}_{timeframe_mode}")
-    w_swing = z3.number_input("Med Swing (Days/Wks)", min_value=10, max_value=60, value=20, step=5, key=f"wsw_{label_name}_{timeframe_mode}")
-    m_swing = z4.number_input("Major Swing (Days/Mos)", min_value=30, max_value=250, value=63, step=7, key=f"msw_{label_name}_{timeframe_mode}")
+    w_swing = z3.number_input("Med Swing (Days)", min_value=10, max_value=60, value=20, step=5, key=f"wsw_{label_name}_{timeframe_mode}")
+    m_swing = z4.number_input("Major Swing (Days)", min_value=30, max_value=250, value=63, step=7, key=f"msw_{label_name}_{timeframe_mode}")
 
-    struct_data = compute_liquidity_and_swings(ticker, d_swing, w_swing, m_swing)
+    struct_data = compute_liquidity_and_swings(ticker, int(d_swing), int(w_swing), int(m_swing))
 
     if timeframe_mode == "Intraday (Custom Tick)":
         df = yf.download(ticker, period=get_period_for_interval(interval), interval=interval, progress=False)
@@ -991,7 +989,6 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         plot_df["EMA_B"] = plot_df["Close"].ewm(span=med_ema, adjust=False).mean()
         name_a, name_b = f"EMA {fast_ema}", f"EMA {med_ema}"
 
-        # Apply Intraday Time Zoom (Last 1 Hr, 2 Hrs, 4 Hrs)
         mins_per_bar = {"1m": 1, "2m": 2, "5m": 5, "15m": 15, "30m": 30, "60m": 60}.get(interval, 5)
         if zoom_window == "Last 1 Hr":
             plot_df = plot_df.iloc[-max(int(60 / mins_per_bar), 3):]
@@ -1017,6 +1014,7 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
             plot_df = df.iloc[-250:].copy()
         else:
             plot_df = df.iloc[-130:].copy()
+
     fmt_str = "%H:%M" if timeframe_mode == "Intraday (Custom Tick)" else "%d %b %y"
     if hasattr(plot_df.index, "strftime"):
         plot_df.index = plot_df.index.strftime(fmt_str)
@@ -1028,20 +1026,19 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
     fig.add_trace(go.Candlestick(
         x=plot_df.index, open=plot_df["Open"], high=plot_df["High"],
         low=plot_df["Low"], close=plot_df["Close"], name="Price",
-        increasing_line_color="#00e676", decreasing_line_color="#ff5252"
+        increasing_line_color="#16a34a", decreasing_line_color="#dc2626"
     ), row=1, col=1)
     if has_vwap:
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["VWAP"], mode="lines", line=dict(color="#ffa726", width=2.2), name="VWAP"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["EMA_A"], mode="lines", line=dict(color="#00ff88", width=1.6), name=name_a), row=1, col=1)
-    fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["EMA_B"], mode="lines", line=dict(color="#38bdf8", width=1.6, dash="dot"), name=name_b), row=1, col=1)
+        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["VWAP"], mode="lines", line=dict(color="#f59e0b", width=2.2), name="VWAP"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["EMA_A"], mode="lines", line=dict(color="#0284c7", width=1.6), name=name_a), row=1, col=1)
+    fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["EMA_B"], mode="lines", line=dict(color="#7c3aed", width=1.6, dash="dot"), name=name_b), row=1, col=1)
 
     if show_bb and "BB_UPPER" in plot_df:
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["BB_UPPER"], mode="lines", line=dict(color="rgba(192,132,252,0.75)", width=1.2), name="BB Upper"), row=1, col=1)
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["BB_LOWER"], mode="lines", line=dict(color="rgba(192,132,252,0.75)", width=1.2), fill="tonexty", fillcolor="rgba(192,132,252,0.07)", name="BB Lower"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["BB_UPPER"], mode="lines", line=dict(color="rgba(147,51,234,0.55)", width=1.1), name="BB Upper"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["BB_LOWER"], mode="lines", line=dict(color="rgba(147,51,234,0.55)", width=1.1), fill="tonexty", fillcolor="rgba(147,51,234,0.06)", name="BB Lower"), row=1, col=1)
     if show_st and "SUPERTREND" in plot_df:
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["SUPERTREND"], mode="lines", line=dict(color="#facc15", width=1.8), name="Supertrend"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["SUPERTREND"], mode="lines", line=dict(color="#eab308", width=1.8), name="Supertrend"), row=1, col=1)
 
-    # Smart Y-Axis Range Anchor (prevents far-away swing lines from squashing intraday candles)
     vis_low = float(plot_df["Low"].min())
     vis_high = float(plot_df["High"].max())
     vis_span = max(vis_high - vis_low, vis_high * 0.008)
@@ -1050,19 +1047,28 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
 
     raw_lines = []
 
-    def add_lvl(price, tag, color, dash, width=1.3, force_show=False):
+    def add_lvl(price, tag, color, dash, width=1.3, force_show=False, is_action=False):
         if price is None or pd.isna(price):
             return
         val = round(float(price), 2)
         if force_show or (y_min_bound * 0.985 <= val <= y_max_bound * 1.015):
-            raw_lines.append({"price": val, "tag": tag, "color": color, "dash": dash, "width": width})
+            raw_lines.append({
+                "price": val,
+                "tag": tag,
+                "color": color,
+                "dash": dash,
+                "width": width,
+                "is_action": is_action,
+            })
+
     if show_ohlc and struct_data:
         o = struct_data["ohlc"]
         if "PDO" in o:
-            add_lvl(o["PDO"], f"PDO (1D) {o['PDO']}", "#a855f7", "dot", 1.2)
-        add_lvl(o["PDH"], f"PDH (1D) {o['PDH']}", "#16a34a", "dash", 1.4)
-        add_lvl(o["PDL"], f"PDL (1D) {o['PDL']}", "#dc2626", "dash", 1.4)
-        add_lvl(o["PDC"], f"PDC (1D) {o['PDC']}", "#64748b", "dot", 1.2)
+            add_lvl(o["PDO"], f"PDO {o['PDO']}", "#a855f7", "dot", 1.2)
+        add_lvl(o["PDH"], f"PDH {o['PDH']}", "#16a34a", "dash", 1.3, force_show=True)
+        add_lvl(o["PDL"], f"PDL {o['PDL']}", "#dc2626", "dash", 1.3, force_show=True)
+        add_lvl(o["PDC"], f"PDC {o['PDC']}", "#64748b", "dot", 1.2)
+
     if show_liq and struct_data:
         s = struct_data["swings"]
         if struct_data["liq_high"] >= y_min_bound and struct_data["liq_low"] <= y_max_bound:
@@ -1074,78 +1080,85 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
                 row=1,
                 col=1,
             )
-        add_lvl(struct_data["poc"], f"POC {struct_data['poc']}", "#0284c7", "dashdot", 1.4)
-        add_lvl(s["D_SH"], f"{d_swing}D-Hi {s['D_SH']}", "#16a34a", "dot", 1.3, force_show=True)
-        add_lvl(s["D_SL"], f"{d_swing}D-Lo {s['D_SL']}", "#dc2626", "dot", 1.3, force_show=True)
-        add_lvl(s["W_SH"], f"{w_swing}D-Hi {s['W_SH']}", "#15803d", "dash", 1.3)
-        add_lvl(s["W_SL"], f"{w_swing}D-Lo {s['W_SL']}", "#b91c1c", "dash", 1.3)
-        add_lvl(s["M_SH"], f"{m_swing}D-Hi {s['M_SH']}", "#166534", "solid", 1.4)
-        add_lvl(s["M_SL"], f"{m_swing}D-Lo {s['M_SL']}", "#991b1b", "solid", 1.4)
+        add_lvl(struct_data["poc"], f"POC {struct_data['poc']}", "#0284c7", "dashdot", 1.3)
+        add_lvl(s["D_SH"], f"{int(d_swing)}D-Hi {s['D_SH']}", "#16a34a", "dot", 1.2, force_show=True)
+        add_lvl(s["D_SL"], f"{int(d_swing)}D-Lo {s['D_SL']}", "#dc2626", "dot", 1.2, force_show=True)
+        add_lvl(s["W_SH"], f"{int(w_swing)}D-Hi {s['W_SH']}", "#15803d", "dash", 1.2, force_show=True)
+        add_lvl(s["W_SL"], f"{int(w_swing)}D-Lo {s['W_SL']}", "#b91c1c", "dash", 1.2, force_show=True)
+        add_lvl(s["M_SH"], f"{int(m_swing)}D-Hi {s['M_SH']}", "#166534", "solid", 1.3, force_show=True)
+        add_lvl(s["M_SL"], f"{int(m_swing)}D-Lo {s['M_SL']}", "#991b1b", "solid", 1.3, force_show=True)
 
     if pos_overlay:
-        add_lvl(pos_overlay["Entry"], f"ENTRY ₹{pos_overlay['Entry']}", "#38bdf8", "solid", 2.0, force_show=True)
-        add_lvl(pos_overlay["Smart Trailing SL"], f"SL ₹{pos_overlay['Smart Trailing SL']}", "#ff4d4d", "dash", 2.0, force_show=True)
-        add_lvl(pos_overlay["Revised Target"], f"TGT ₹{pos_overlay['Revised Target']}", "#00ff88", "dot", 2.0, force_show=True)
+        side_str = str(pos_overlay.get("Side", "LONG")).upper()
+        is_short_pos = "SHORT" in side_str
+        e_arrow = "▼ SELL ENTRY" if is_short_pos else "▲ BUY ENTRY"
+        e_col = "#ea580c" if is_short_pos else "#16a34a"
+        add_lvl(pos_overlay["Entry"], f"{e_arrow} ₹{pos_overlay['Entry']}", e_col, "solid", 2.4, force_show=True, is_action=True)
+        add_lvl(pos_overlay["Smart Trailing SL"], f"🛑 SL ₹{pos_overlay['Smart Trailing SL']}", "#dc2626", "dash", 2.4, force_show=True, is_action=True)
+        add_lvl(pos_overlay["Revised Target"], f"🎯 TGT ₹{pos_overlay['Revised Target']}", "#0284c7", "dot", 2.4, force_show=True, is_action=True)
     elif row_meta is not None:
         ltp = float(row_meta.get("LTP", plot_df["Close"].iloc[-1]))
         atr_rs = float(row_meta.get("ATR Rs", ltp * 0.015))
-        vwap_v = float(row_meta.get("VWAP", ltp))
-        day_chg = float(row_meta.get("Day Chg %", 0))
-        rvol_v = float(row_meta.get("RVOL", 1.0))
-        rsi_v = float(row_meta.get("RSI (14)", 50.0))
-        pdh_v = float(row_meta.get("PDH", ltp * 1.01))
-        pdl_v = float(row_meta.get("PDL", ltp * 0.99))
+        side_meta = str(row_meta.get("Side", "LONG" if float(row_meta.get("CLV", 0)) >= 0 else "SHORT")).upper()
+        is_bull = (side_meta == "LONG")
 
-        # Detect Sideways / Choppy Regime (No Trade Zone)
-        is_sideways = (abs(day_chg) < 0.65 and rvol_v < 1.15) or (46.0 <= rsi_v <= 54.0 and abs(day_chg) < 0.8)
-
-        if is_sideways:
-            bo_buy = round(max(pdh_v, ltp * 1.008), 2)
-            bo_short = round(min(pdl_v, ltp * 0.992), 2)
-            add_lvl(ltp, f"SIDEWAYS (NO TRADE) ₹{round(ltp, 2)}", "#94a3b8", "dot", 1.6, force_show=True)
-            add_lvl(bo_buy, f"BUY ONLY > ₹{bo_buy}", "#00ff88", "dash", 1.5, force_show=True)
-            add_lvl(bo_short, f"SHORT ONLY < ₹{bo_short}", "#fb923c", "dash", 1.5, force_show=True)
+        if level_horizon == "Screener Aligned" and "Entry Price" in row_meta and "Stop Loss" in row_meta and "Target Price" in row_meta:
+            b_p = round(float(row_meta["Entry Price"]), 2)
+            s_p = round(float(row_meta["Stop Loss"]), 2)
+            t_p = round(float(row_meta["Target Price"]), 2)
+            rr_lbl = str(row_meta.get("R:R", ""))
+            e_arrow = "▲ BUY TRIGGER" if is_bull else "▼ SELL TRIGGER"
+            e_col = "#16a34a" if is_bull else "#ea580c"
+            add_lvl(b_p, f"{e_arrow} ₹{b_p}", e_col, "solid", 2.4, force_show=True, is_action=True)
+            add_lvl(s_p, f"🛑 SL ₹{s_p}", "#dc2626", "dash", 2.4, force_show=True, is_action=True)
+            add_lvl(t_p, f"🎯 TGT ({rr_lbl}) ₹{t_p}", "#0284c7", "dot", 2.4, force_show=True, is_action=True)
         else:
-            is_bull = day_chg >= 0
             if level_horizon == "Scalping":
-                b_p, h_p, s_p, t_p = round(ltp, 2), round(vwap_v, 2), round(ltp * (0.995 if is_bull else 1.005), 2), round(ltp * (1.008 if is_bull else 0.992), 2)
+                b_p, s_p, t_p = round(ltp, 2), round(ltp * (0.995 if is_bull else 1.005), 2), round(ltp * (1.008 if is_bull else 0.992), 2)
             elif level_horizon == "Intraday":
-                b_p, h_p = round(pdh_v if is_bull else pdl_v, 2), round(vwap_v, 2)
-                s_p, t_p = round(float(row_meta.get("Suggested SL", ltp * 0.995)), 2), round(ltp + (1.5 * atr_rs if is_bull else -1.5 * atr_rs), 2)
+                b_p = round(float(row_meta.get("Entry Price", ltp)), 2)
+                s_p = round(float(row_meta.get("Stop Loss", row_meta.get("Suggested SL", ltp * 0.995))), 2)
+                t_p = round(float(row_meta.get("Target Price", ltp + (1.5 * atr_rs if is_bull else -1.5 * atr_rs))), 2)
             elif level_horizon == "Swing (3-15D)":
-                b_p, h_p = round(float(row_meta.get(f"Daily EMA{med_ema}", ltp)), 2), round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)), 2)
-                s_p, t_p = round(ltp - (1.5 * atr_rs if is_bull else -1.5 * atr_rs), 2), round(ltp + (3.0 * atr_rs if is_bull else -3.0 * atr_rs), 2)
+                b_p = round(float(row_meta.get(f"Daily EMA{med_ema}", ltp)), 2)
+                s_p = round(b_p - (1.5 * atr_rs if is_bull else -1.5 * atr_rs), 2)
+                t_p = round(b_p + (3.75 * atr_rs if is_bull else -3.75 * atr_rs), 2)
             elif level_horizon == "Short-Term (2-8W)":
-                b_p, h_p = round(float(row_meta.get("52W High", ltp)) * 0.98, 2), round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)), 2)
-                s_p, t_p = round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)) * 0.98, 2), round(ltp * 1.12, 2)
+                b_p = round(float(row_meta.get("52W High", ltp)) * 0.98, 2)
+                s_p = round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)) * 0.98, 2)
+                t_p = round(b_p * 1.12, 2)
             else:
-                b_p, h_p = round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)), 2), round(float(row_meta.get(f"Daily SMA{lt_sma}", ltp)), 2)
-                s_p, t_p = round(float(row_meta.get(f"Daily SMA{lt_sma}", ltp)) * 0.97, 2), round(ltp * 1.25, 2)
+                b_p = round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)), 2)
+                s_p = round(float(row_meta.get(f"Daily SMA{lt_sma}", ltp)) * 0.97, 2)
+                t_p = round(b_p * 1.25, 2)
 
-            entry_tag = "BUY" if is_bull else "SHORT"
-            add_lvl(b_p, f"{entry_tag} ₹{b_p}", "#00ff88" if is_bull else "#fb923c", "solid", 1.8, force_show=True)
-            add_lvl(h_p, f"HOLD ₹{h_p}", "#facc15", "dashdot", 1.5, force_show=True)
-            add_lvl(s_p, f"SL ₹{s_p}", "#ff4d4d", "dash", 1.8, force_show=True)
-            add_lvl(t_p, f"TGT ₹{t_p}", "#38bdf8", "dot", 1.8, force_show=True)
-    # Sort ALL lines descending (for both pos_overlay AND row_meta!)
-    raw_lines.sort(key=lambda x: x["price"], reverse=True)
+            e_arrow = "▲ BUY" if is_bull else "▼ SELL"
+            e_col = "#16a34a" if is_bull else "#ea580c"
+            add_lvl(b_p, f"{e_arrow} ₹{b_p}", e_col, "solid", 2.4, force_show=True, is_action=True)
+            add_lvl(s_p, f"🛑 SL ₹{s_p}", "#dc2626", "dash", 2.4, force_show=True, is_action=True)
+            add_lvl(t_p, f"🎯 TGT ₹{t_p}", "#0284c7", "dot", 2.4, force_show=True, is_action=True)
+
+    raw_lines.sort(key=lambda x: (x["price"], 1 if x["is_action"] else 0), reverse=True)
     merged = []
     for item in raw_lines:
-        if merged and abs(merged[-1]["price"] - item["price"]) / max(item["price"], 1) < 0.003:
+        if (
+            merged
+            and not item["is_action"]
+            and not merged[-1]["is_action"]
+            and abs(merged[-1]["price"] - item["price"]) / max(item["price"], 1) < 0.0025
+        ):
             if item["tag"] not in merged[-1]["tag"]:
                 merged[-1]["tag"] += f" | {item['tag']}"
         else:
             merged.append(item)
 
     all_y = [vis_low, vis_high] + [m["price"] for m in merged if m["price"] is not None and np.isfinite(float(m["price"]))]
-    final_y_min = min(all_y) - (0.14 * vis_span)
-    final_y_max = max(all_y) + (0.14 * vis_span)
+    final_y_min = min(all_y) - (0.08 * vis_span)
+    final_y_max = max(all_y) + (0.08 * vis_span)
     total_y_range = max(final_y_max - final_y_min, 1.0)
-    
-    # Strong vertical repulsion (4.6% chart height gap) with clean visible pills on the right margin
-    min_gap = total_y_range * 0.046
+
+    min_gap = total_y_range * 0.044
     placed_y = []
-    hover_x, hover_y, hover_texts, hover_colors = [], [], [], []
     last_x = plot_df.index[-1]
 
     for m in merged:
@@ -1159,47 +1172,50 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
                     disp_y = prev_y - min_gap
             placed_y.append(disp_y)
 
-            is_trade_lvl = any(k in m["tag"] for k in ("ENTRY", "BUY", "SHORT", "SL ", "TGT ", "HOLD"))
-            short_tag = m["tag"] if len(m["tag"]) <= 32 else m["tag"][:29] + "..."
+            is_act = m["is_action"]
+            short_tag = m["tag"] if len(m["tag"]) <= 34 else m["tag"][:31] + "..."
 
             fig.add_hline(
                 y=y_val,
                 line_dash=m["dash"],
                 line_color=m["color"],
-                line_width=2.2 if is_trade_lvl else m["width"],
-                opacity=0.95 if is_trade_lvl else 0.80,
+                line_width=2.4 if is_act else m["width"],
+                opacity=1.0 if is_act else 0.72,
                 row=1,
                 col=1,
             )
+
+            if is_act:
+                is_up = ("BUY" in m["tag"]) or ("TGT" in m["tag"] and "SELL" not in m["tag"])
+                arrow_sym = "triangle-up" if is_up else "triangle-down"
+                fig.add_trace(go.Scatter(
+                    x=[last_x],
+                    y=[y_val],
+                    mode="markers",
+                    marker=dict(symbol=arrow_sym, size=14, color=m["color"], line=dict(width=1.5, color="#ffffff")),
+                    hovertext=m["tag"],
+                    hoverinfo="text",
+                    showlegend=False,
+                ), row=1, col=1)
+
             fig.add_annotation(
-                x=1.005,
+                x=1.006,
                 xref="paper",
                 y=disp_y,
                 yref="y1",
-                text=f"<b>{short_tag}</b>" if is_trade_lvl else short_tag,
-                hovertext=f"<b>Exact Level: ₹{y_val}</b><br>{m['tag']}",
+                text=short_tag,
+                hovertext=f"Exact Level: ₹{y_val} — {m['tag']}",
                 showarrow=False,
                 xanchor="left",
                 yanchor="middle",
-                font=dict(size=10.5 if is_trade_lvl else 9.5, color="#ffffff"),
-                bgcolor="#0f172a" if is_trade_lvl else "rgba(30, 41, 59, 0.92)",
-                bordercolor=m["color"],
-                borderwidth=1.5 if is_trade_lvl else 1,
+                font=dict(size=10.5 if is_act else 9.0, color="#ffffff"),
+                bgcolor=m["color"] if is_act else "rgba(30, 41, 59, 0.88)",
+                bordercolor="#ffffff" if is_act else m["color"],
+                borderwidth=1.5 if is_act else 1,
                 borderpad=3,
             )
-            hover_x.append(last_x)
-            hover_y.append(y_val)
-            hover_texts.append(f"<b>₹{y_val}</b> — {m['tag']}")
-            hover_colors.append(m["color"])
         except Exception:
             continue
-
-    if hover_x:
-        fig.add_trace(go.Scatter(
-            x=hover_x, y=hover_y, mode="markers",
-            marker=dict(size=8, color=hover_colors, line=dict(width=1.5, color="#0f172a"), opacity=0.9),
-            text=hover_texts, hoverinfo="text", showlegend=False
-        ), row=1, col=1)
 
     fig.update_yaxes(
         range=[final_y_min, final_y_max],
@@ -1230,13 +1246,13 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
     fig.update_xaxes(type="category", tickmode="array", tickvals=tick_idx, ticktext=[plot_df.index[i] for i in tick_idx], gridcolor="rgba(100,116,139,0.18)")
 
     fig.update_layout(
-        title=dict(text=f"<b>{label_name}</b> — {level_horizon} ({zoom_window})", y=0.985, x=0.01, font=dict(size=15)),
+        title=dict(text=f"{label_name} — {level_horizon} ({zoom_window})", y=0.985, x=0.01, font=dict(size=15)),
         xaxis_rangeslider_visible=False,
         xaxis2_rangeslider_visible=False,
         bargap=0.72,
         hovermode="x unified",
-        height=700 if show_rsi else 580,
-        margin=dict(l=60, r=235, t=105, b=40),
+        height=720 if show_rsi else 600,
+        margin=dict(l=60, r=250, t=105, b=40),
         legend=dict(
             orientation="h",
             yanchor="bottom",
