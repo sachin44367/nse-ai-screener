@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "symbol": "LAURUSLABS",
+    "side": "LONG",
+    "entry": 2712.0,
+    "ref_ltp": 2721.5,
+    "qty": 36,
+    "sl": 2739.34,
+    "target": 2629.98,
+    "added_at": "12 Dec 2026 04:08 PM IST"
+  }
+]
