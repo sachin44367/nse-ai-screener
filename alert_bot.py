@@ -344,6 +344,7 @@ def run_alert_scan(capital=100000, risk_pct=1.0):
     now_ist = datetime.now(IST)
     today_str = now_ist.strftime("%Y-%m-%d")
     is_eod_window = time(15, 10) <= now_ist.time() <= time(15, 35)
+    is_btst_window = time(15, 5) <= now_ist.time() <= time(15, 25)
     is_market_hours = (now_ist.weekday() < 5) and (time(9, 15) <= now_ist.time() <= time(15, 35))
     if not is_market_hours:
         print("Outside NSE market hours (9:15 AM - 3:35 PM IST). Skipping scan.")
@@ -502,6 +503,65 @@ def run_alert_scan(capital=100000, risk_pct=1.0):
                 if tier and sent_today.get(sym) != tier and sent_today.get(sym) not in ("L1", "S1"):
                     candidates.append({"score": rvol + (adx_14 / 25.0), "sym": sym, "chg": day_chg_pct, "text": msg})
                     sent_today[sym] = tier
+                        # --- 3:05 PM - 3:25 PM IST Live BTST / STBT Closing Imbalance Alerts ---
+            if is_btst_window:
+                d_clv = round(
+                    float(
+                        compute_clv(
+                            float(high_d.iloc[-1]), float(low_d.iloc[-1]), ltp
+                        )
+                    ),
+                    2,
+                )
+                if (
+                    ltp > vwap
+                    and ltp > ema_20
+                    and adx_14 >= 22.0
+                    and d_clv >= 0.60
+                    and d_vol_ratio >= 1.25
+                    and 1.0 <= day_chg_pct <= 7.0
+                    and sent_today.get(f"BTST_{sym}") != "SENT"
+                ):
+                    btst_sl = round(max(vwap, ltp - 0.75 * atr_14), 2)
+                    btst_tgt = round(ltp + (ltp - btst_sl) * 2.5, 2)
+                    btst_qty = max(1, int(max_risk / max(ltp - btst_sl, 0.5)))
+                    candidates.append({
+                        "score": d_vol_ratio + (d_clv * 2.0) + (adx_14 / 25.0),
+                        "sym": sym,
+                        "chg": day_chg_pct,
+                        "text": (
+                            f"🌙 *BTST LONG ALERT (3:05–3:25 PM Window): {sym}*\n"
+                            f"CMP: ₹{ltp:.2f} (+{day_chg_pct:.2f}%) | Daily CLV: +{d_clv} | Vol: {d_vol_ratio}x | ADX: {adx_14}\n"
+                            f"Entry: Before 3:29 PM (CNC/NRML) | SL: ₹{btst_sl} | Next-Morning Target: ₹{btst_tgt} | Qty: {btst_qty}\n"
+                            f"Exit Rule: *Book 60–70% between 9:15–10:00 AM tomorrow.*"
+                        ),
+                    })
+                    sent_today[f"BTST_{sym}"] = "SENT"
+
+                elif (
+                    ltp < vwap
+                    and ltp < ema_20
+                    and adx_14 >= 22.0
+                    and d_clv <= -0.60
+                    and d_vol_ratio >= 1.25
+                    and -7.0 <= day_chg_pct <= -1.0
+                    and sent_today.get(f"STBT_{sym}") != "SENT"
+                ):
+                    stbt_sl = round(min(vwap, ltp + 0.75 * atr_14), 2)
+                    stbt_tgt = round(ltp - (stbt_sl - ltp) * 2.5, 2)
+                    stbt_qty = max(1, int(max_risk / max(stbt_sl - ltp, 0.5)))
+                    candidates.append({
+                        "score": d_vol_ratio + (abs(d_clv) * 2.0) + (adx_14 / 25.0),
+                        "sym": sym,
+                        "chg": day_chg_pct,
+                        "text": (
+                            f"🌙 *STBT SHORT ALERT (3:05–3:25 PM Window): {sym}*\n"
+                            f"CMP: ₹{ltp:.2f} ({day_chg_pct:.2f}%) | Daily CLV: {d_clv} | Vol: {d_vol_ratio}x | ADX: {adx_14}\n"
+                            f"Entry: Before 3:29 PM (F&O Fut/Opt) | SL: ₹{stbt_sl} | Next-Morning Target: ₹{stbt_tgt} | Qty: {stbt_qty}\n"
+                            f"Exit Rule: *Cover 60–70% between 9:15–10:00 AM tomorrow.*"
+                        ),
+                    })
+                    sent_today[f"STBT_{sym}"] = "SENT"
 
             if is_eod_window and ltp > ema_20 > ema_50 and ltp >= high_10d * 0.995 and d_vol_ratio >= 1.3 and clv >= 0.40:
                 if sent_today.get(f"SWING_{sym}") != "DONE":
