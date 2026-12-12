@@ -479,6 +479,31 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
             last_high = float(today_df["High"].iloc[-1])
             last_low = float(today_df["Low"].iloc[-1])
             clv = round(float(compute_clv(last_high, last_low, ltp)), 2)
+            # --- Institutional BTST / STBT & Next-Day Watchlist Classifier ---
+            d_clv = round(float(compute_clv(float(high_d.iloc[-1]), float(low_d.iloc[-1]), ltp)), 2)
+            if (
+                ltp > vwap
+                and ltp > d_med_ema
+                and adx_14 >= 22.0
+                and d_clv >= 0.60
+                and daily_vol_ratio >= 1.25
+                and 1.0 <= day_chg_pct <= 7.0
+            ):
+                tmrw_sig = f"BTST LONG (D-CLV +{d_clv} | Vol {daily_vol_ratio}x)"
+            elif (
+                ltp < vwap
+                and ltp < d_med_ema
+                and adx_14 >= 22.0
+                and d_clv <= -0.60
+                and daily_vol_ratio >= 1.25
+                and -7.0 <= day_chg_pct <= -1.0
+            ):
+                tmrw_sig = f"STBT SHORT (D-CLV {d_clv} | Vol {daily_vol_ratio}x)"
+            elif (is_nr7 or is_ttm_squeeze) and adx_14 >= 20.0 and abs(d_clv) >= 0.45:
+                side_lbl = "LONG" if d_clv >= 0 else "SHORT"
+                tmrw_sig = f"NEXT-DAY COIL {side_lbl} (NR7/Squeeze | D-CLV {d_clv:+.2f})"
+            else:
+                tmrw_sig = "NONE"
 
             tp = (today_df["High"] + today_df["Low"] + today_df["Close"]) / 3
             cum_vol = today_df["Volume"].cumsum()
@@ -664,6 +689,8 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
                 "Long-Term Signal": long_term_sig,
                 "ADX (14)": adx_14,
                 "CLV": clv,
+                "Daily CLV": d_clv,
+                "Tomorrow Setup": tmrw_sig,
                 "Asym Strategy": asym_tag,
                 "Entry Price": entry_price,
                 "Stop Loss": round(sl_level, 2),
@@ -1450,21 +1477,54 @@ else:
                 f"**Relative Strength:** `{rel_vs_nifty:+.2f}%`"
             )
 
-            # 2. Full Multi-Parameter Quantitative Gate (Sidebar RVOL/ATR + Traps + ADX/CLV + Asymmetric Setup)
-            rvol_ok = idx_df["RVOL"] >= min_rvol
-            atr_ok = idx_df["ATR %"] >= min_atr
-            valid_ok = (~idx_df["Is_Invalidated"]) if "Is_Invalidated" in idx_df.columns else True
-            adx_ok = (idx_df["ADX (14)"] >= 25.0) if "ADX (14)" in idx_df.columns else True
-            clv_ok = (idx_df["CLV"].abs() >= 0.40) if "CLV" in idx_df.columns else True
-            asym_ok = (idx_df["Asym Strategy"] != "Standard") if "Asym Strategy" in idx_df.columns else False
-
-            # Direction must align with Index/Market trend (no fighting strong index trend)
-            dir_aligned = (
-                ((idx_df["CLV"] > 0) & (idx_chg >= -0.35))
-                | ((idx_df["CLV"] < 0) & (idx_chg <= 0.35))
+            # 2. Unified 3-Mode Institutional Filter (Balanced / Ultra-Strict / BTST & STBT)
+            gate_mode = st.radio(
+                "Scan Mode:",
+                [
+                    "Balanced Institutional (ADX ≥ 20, |CLV| ≥ 0.25)",
+                    "Ultra-Strict A+ (ADX ≥ 25, |CLV| ≥ 0.40)",
+                    "🌙 BTST / STBT & Next-Day Watchlist (Daily Close + Vol)",
+                ],
+                horizontal=True,
+                key=f"gate_{selected_idx}",
             )
+            is_tomorrow = "BTST" in gate_mode
+            is_strict = "Ultra-Strict" in gate_mode
 
-            qual_df = idx_df[rvol_ok & atr_ok & valid_ok & adx_ok & clv_ok & asym_ok & dir_aligned].copy()
+            if is_tomorrow:
+                tmrw_ok = (idx_df["Tomorrow Setup"] != "NONE") if "Tomorrow Setup" in idx_df.columns else False
+                valid_ok = (~idx_df["Is_Invalidated"]) if "Is_Invalidated" in idx_df.columns else True
+                qual_df = idx_df[tmrw_ok & valid_ok].copy()
+                if not qual_df.empty:
+                    qual_df["Side"] = np.where(qual_df["Daily CLV"] >= 0, "LONG", "SHORT")
+                    qual_df["Conviction"] = (
+                        qual_df["ADX (14)"] + (qual_df["Daily CLV"].abs() * 30) + (qual_df["Daily Vol Ratio"] * 10)
+                    ).round(1)
+            else:
+                min_adx_req = 25.0 if is_strict else 20.0
+                min_clv_req = 0.40 if is_strict else 0.25
+                eff_rvol = min_rvol if is_strict else round(min_rvol * 0.85, 2)
+                eff_atr = min_atr if is_strict else round(min_atr * 0.85, 2)
+
+                rvol_ok = idx_df["RVOL"] >= eff_rvol
+                atr_ok = idx_df["ATR %"] >= eff_atr
+                valid_ok = (~idx_df["Is_Invalidated"]) if "Is_Invalidated" in idx_df.columns else True
+                adx_ok = (idx_df["ADX (14)"] >= min_adx_req) if "ADX (14)" in idx_df.columns else True
+                clv_ok = (idx_df["CLV"].abs() >= min_clv_req) if "CLV" in idx_df.columns else True
+                has_signal = (
+                    ((idx_df["Asym Strategy"] != "Standard") if "Asym Strategy" in idx_df.columns else False)
+
+                    | idx_df["Intra Setup"].str.contains("A\\+|TREND", na=False)
+                    | (idx_df["Swing Signal"] != "NONE")
+                    | (idx_df["Pre-Breakout Signal"] != "NONE")
+                )
+                dir_aligned = (
+                    ((idx_df["CLV"] >= 0) & ((idx_chg >= -0.5) | (idx_df["Day Chg %"] >= 1.5)))
+
+                    | ((idx_df["CLV"] < 0) & ((idx_chg <= 0.5) | (idx_df["Day Chg %"] <= -1.5)))
+                )
+                qual_df = idx_df[rvol_ok & atr_ok & valid_ok & adx_ok & clv_ok & has_signal & dir_aligned].copy()
+
 
             if qual_df.empty:
                 st.info(
@@ -1496,6 +1556,8 @@ else:
 
                 display_cols = [
                     c for c in [
+                        "Daily CLV",
+                        "Tomorrow Setup",
                         "Symbol", "Side", "Conviction", "Asym Strategy", "Catalyst / News",
                         "LTP", "Entry Price", "Stop Loss", "Target Price", "R:R", "Qty (Shares)",
                         "RVOL", "ADX (14)", "CLV"
@@ -1554,6 +1616,52 @@ else:
                         "🟢 Green = All-Clear Long (Index Aligned + RVOL + ADX ≥ 25 + CLV ≥ +0.40 + Clean News) | "
                         "🔴 Red = All-Clear Short | 🟠 Orange = Wait for Trigger or News Conflict"
                     )
+                    st.divider()
+                    pick_side = str(pick.get("Side", "LONG" if float(pick.get("CLV", 0)) >= 0 else "SHORT"))
+                    pick_entry = float(pick.get("Entry Price", pick["LTP"]))
+                    pick_ltp = float(pick["LTP"])
+                    pick_sl = float(pick["Stop Loss"])
+                    pick_tgt = float(pick["Target Price"])
+                    pick_qty = int(pick["Qty (Shares)"])
+
+                    # Auto-detect if entry is immediate (LONG/SHORT) or waiting for trigger (PENDING)
+                    is_pending = (
+                        (pick_side == "LONG" and pick_ltp < pick_entry * 0.999)
+                        or (pick_side == "SHORT" and pick_ltp > pick_entry * 1.001)
+                    )
+                    guard_side = f"PENDING {pick_side}" if is_pending else pick_side
+
+                    g_btn_col, g_info_col = st.columns([2, 3])
+                    with g_btn_col:
+                        if st.button(
+                            f"🛡️ Send {pick['Symbol']} ({guard_side}) to Position Guardian",
+                            type="primary",
+                            key=f"send_guard_{pick['Symbol']}",
+                        ):
+                            cur_positions, cur_sha = load_github_positions(gh_token)
+                            updated_pos = [p for p in cur_positions if p["symbol"] != pick["Symbol"]]
+                            updated_pos.append({
+                                "symbol": pick["Symbol"],
+                                "side": guard_side,
+                                "entry": round(pick_entry, 2),
+                                "ref_ltp": round(pick_ltp, 2),
+                                "qty": pick_qty,
+                                "sl": round(pick_sl, 2),
+                                "target": round(pick_tgt, 2),
+                                "added_at": get_ist_now().strftime("%d %b %Y %I:%M %p IST"),
+                            })
+                            ok, msg = save_github_positions(gh_token, updated_pos, cur_sha)
+                            if ok:
+                                st.success(f"✅ {pick['Symbol']} ({guard_side}) saved to Active Position Guardian! {msg}")
+                                st.rerun()
+                            else:
+                                st.warning(msg)
+                    with g_info_col:
+                        st.caption(
+                            f"**Auto-Mode:** `{guard_side}` | Entry: `₹{pick_entry:.2f}` | "
+                            f"SL: `₹{pick_sl:.2f}` | Target: `₹{pick_tgt:.2f}` | Qty: `{pick_qty}`"
+                        )
+
     tab_guard, tab_coil, tab_idx, tab_scalp, tab_intra, tab_swing, tab_short, tab_long = st.tabs([
         "🛡️ Active Position Guardian",
         "💥 Pre-Breakout Coil",
