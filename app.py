@@ -1063,19 +1063,24 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         add_lvl(o["PDH"], f"PDH (1D) {o['PDH']}", "#16a34a", "dash", 1.4)
         add_lvl(o["PDL"], f"PDL (1D) {o['PDL']}", "#dc2626", "dash", 1.4)
         add_lvl(o["PDC"], f"PDC (1D) {o['PDC']}", "#64748b", "dot", 1.2)
-
     if show_liq and struct_data:
         s = struct_data["swings"]
         if struct_data["liq_high"] >= y_min_bound and struct_data["liq_low"] <= y_max_bound:
-            fig.add_hrect(y0=max(struct_data["liq_low"], y_min_bound), y1=min(struct_data["liq_high"], y_max_bound), fillcolor="rgba(56, 189, 248, 0.12)", line_width=0, row=1, col=1)
-        add_lvl(struct_data["poc"], f"POC (60D) {struct_data['poc']}", "#38bdf8", "dashdot", 1.4)
-        add_lvl(s["D_SH"], f"{d_swing}D-Hi {s['D_SH']}", "#86efac", "dot", 1.2)
-        add_lvl(s["D_SL"], f"{d_swing}D-Lo {s['D_SL']}", "#fca5a5", "dot", 1.2)
-        if timeframe_mode != "Intraday (Custom Tick)":
-            add_lvl(s["W_SH"], f"{w_swing}D-Hi {s['W_SH']}", "#4ade80", "dash", 1.3)
-            add_lvl(s["W_SL"], f"{w_swing}D-Lo {s['W_SL']}", "#f87171", "dash", 1.3)
-            add_lvl(s["M_SH"], f"{m_swing}D-Hi {s['M_SH']}", "#16a34a", 1.5)
-            add_lvl(s["M_SL"], f"{m_swing}D-Lo {s['M_SL']}", "#dc2626", 1.5)
+            fig.add_hrect(
+                y0=max(struct_data["liq_low"], y_min_bound),
+                y1=min(struct_data["liq_high"], y_max_bound),
+                fillcolor="rgba(56, 189, 248, 0.12)",
+                line_width=0,
+                row=1,
+                col=1,
+            )
+        add_lvl(struct_data["poc"], f"POC {struct_data['poc']}", "#0284c7", "dashdot", 1.4)
+        add_lvl(s["D_SH"], f"{d_swing}D-Hi {s['D_SH']}", "#16a34a", "dot", 1.3, force_show=True)
+        add_lvl(s["D_SL"], f"{d_swing}D-Lo {s['D_SL']}", "#dc2626", "dot", 1.3, force_show=True)
+        add_lvl(s["W_SH"], f"{w_swing}D-Hi {s['W_SH']}", "#15803d", "dash", 1.3)
+        add_lvl(s["W_SL"], f"{w_swing}D-Lo {s['W_SL']}", "#b91c1c", "dash", 1.3)
+        add_lvl(s["M_SH"], f"{m_swing}D-Hi {s['M_SH']}", "#166534", "solid", 1.4)
+        add_lvl(s["M_SL"], f"{m_swing}D-Lo {s['M_SL']}", "#991b1b", "solid", 1.4)
 
     if pos_overlay:
         add_lvl(pos_overlay["Entry"], f"ENTRY ₹{pos_overlay['Entry']}", "#38bdf8", "solid", 2.0, force_show=True)
@@ -1243,7 +1248,8 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
             font=dict(size=11),
         ),
     )
-    return fig
+    st.plotly_chart(fig, width="stretch")
+
 
 
 def fetch_stock_news(symbol, max_items=3):
@@ -1467,21 +1473,12 @@ elif "last_good_df" in st.session_state and not st.session_state["last_good_df"]
         f"⚠️ Live Yahoo Finance feed briefly throttled — displaying last verified scan from "
         f"**{st.session_state.get('last_good_time', 'earlier')}**."
     )
-
-if full_df.empty:
-    st.warning("Market data temporarily unavailable. Click Refresh All Market Scans.")
-else:
-    breadth_df = compute_bottom_up_breadth(full_df)
-    with st.expander("📊 Bottom-Up F&O Market Breadth & Sector Accumulation/Distribution", expanded=False):
-        adv_c = int((full_df["Day Chg %"] > 0).sum())
-        dec_c = int((full_df["Day Chg %"] < 0).sum())
-        vwap_c = int((full_df["LTP"] > full_df["VWAP"]).sum())
-        b1, b2, b3 = st.columns(3)
-        b1.metric("F&O Advance / Decline", f"{adv_c} Adv / {dec_c} Dec", f"Ratio: {round(adv_c / max(dec_c, 1), 2)}")
-        b2.metric("Above VWAP", f"{vwap_c} / {len(full_df)}", f"{round((vwap_c / len(full_df)) * 100, 1)}% Bullish")
-        b3.metric("Top Sector", breadth_df.iloc[0]["Sector"], f"{breadth_df.iloc[0]['Avg_Chg_Pct']}% Avg")
-        st.dataframe(breadth_df, width="stretch", hide_index=True)
+@st.fragment
+def render_interactive_index_desk(
+    full_df, index_df, market_open, min_rvol, min_atr, max_risk_rs, api_key, gh_token
+):
         # --- Interactive Index Click-to-Filter & Stock Quick-Inspect ---
+   
     # --- 100% Automated NSE Index Constituent Sync & Rebalancing Alert ---
     LIVE_INDEX_MAP = fetch_all_nse_indices_live()
 
@@ -1730,6 +1727,30 @@ else:
                         "🔴 Red = All-Clear Short | 🟠 Orange = Wait for Trigger or News Conflict"
                     )
 
+if full_df.empty:
+    st.warning("Market data temporarily unavailable. Click Refresh All Market Scans.")
+else:
+    breadth_df = compute_bottom_up_breadth(full_df)
+    with st.expander("📊 Bottom-Up F&O Market Breadth & Sector Accumulation/Distribution", expanded=False):
+        adv_c = int((full_df["Day Chg %"] > 0).sum())
+        dec_c = int((full_df["Day Chg %"] < 0).sum())
+        vwap_c = int((full_df["LTP"] > full_df["VWAP"]).sum())
+        b1, b2, b3 = st.columns(3)
+        b1.metric("F&O Advance / Decline", f"{adv_c} Adv / {dec_c} Dec", f"Ratio: {round(adv_c / max(dec_c, 1), 2)}")
+        b2.metric("Above VWAP", f"{vwap_c} / {len(full_df)}", f"{round((vwap_c / len(full_df)) * 100, 1)}% Bullish")
+        b3.metric("Top Sector", breadth_df.iloc[0]["Sector"], f"{breadth_df.iloc[0]['Avg_Chg_Pct']}% Avg")
+        st.dataframe(breadth_df, width="stretch", hide_index=True)
+
+    render_interactive_index_desk(
+        full_df,
+        index_df,
+        market_open,
+        min_rvol,
+        min_atr,
+        max_risk_rs,
+        api_key,
+        gh_token,
+    )
                     
     tab_guard, tab_coil, tab_idx, tab_scalp, tab_intra, tab_swing, tab_short, tab_long = st.tabs([
         "🛡️ Active Position Guardian",
@@ -1805,14 +1826,14 @@ else:
 
                 w_eval = eval_df[eval_df["Symbol"] == watch_sym].iloc[0].to_dict()
                 w_row = full_df[full_df["Symbol"] == watch_sym].iloc[0]
-                st.plotly_chart(
+                
                     plot_custom_chart(
                         w_row["Ticker"], f"{watch_sym} (ACTIVE {w_eval['Side']})",
                         "Intraday (Custom Tick)", custom_interval, fast_ema, med_ema, slow_ema, lt_sma,
                         pos_overlay=w_eval
                     ),
-                    width="stretch"
-                )
+                    
+                
     with tab_coil:
         st.subheader("💥 Institutional Pre-Breakout Coil Scanner (Stocks About to Shoot Either Side)")
         coil_df = full_df[full_df["Squeeze Score"] >= 45].sort_values(by=["Squeeze Score", "RVOL"], ascending=[False, False]).copy()
@@ -1833,13 +1854,12 @@ else:
         idx_meta = index_df[index_df["Index"] == selected_index].iloc[0].to_dict() if not index_df.empty and selected_index in index_df["Index"].values else None
 
         idx_chart_mode = st.selectbox(f"{selected_index} Chart Timeframe", ["Intraday (Custom Tick)", "Daily (Custom EMAs & SMA)"], key="idx_chart_mode")
-        st.plotly_chart(
+        
             plot_custom_chart(
                 idx_ticker, selected_index, idx_chart_mode, custom_interval,
                 fast_ema, med_ema, slow_ema, lt_sma, row_meta=idx_meta
             ),
-            width="stretch"
-        )
+            
 
         const_tickers = INDEX_CONSTITUENTS[selected_index]
         const_df = full_df[full_df["Ticker"].isin(const_tickers)].sort_values(by="Day Chg %", ascending=False).reset_index(drop=True)
@@ -1858,13 +1878,12 @@ else:
             with c_right:
                 const_chart_mode = st.selectbox("Chart Mode", ["Intraday (Custom Tick)", "Daily (Custom EMAs & SMA)"], key="const_chart_mode")
             c_row = const_df[const_df["Symbol"] == picked_const_sym].iloc[0]
-            st.plotly_chart(
+            
                 plot_custom_chart(
                     c_row["Ticker"], c_row["Symbol"], const_chart_mode, custom_interval,
                     fast_ema, med_ema, slow_ema, lt_sma, row_meta=c_row.to_dict()
                 ),
-                width="stretch"
-            )
+                
 
     with tab_scalp:
         scalp_df = full_df[full_df["Scalp Signal"] != "NONE"].copy()
@@ -2054,13 +2073,12 @@ with u2:
 
 if not full_df.empty and "Symbol" in full_df.columns and u_sym in full_df["Symbol"].values:
     u_row = full_df[full_df["Symbol"] == u_sym].iloc[0]
-    st.plotly_chart(
+    
         plot_custom_chart(
             u_row["Ticker"], u_row["Symbol"], u_mode, custom_interval,
             fast_ema, med_ema, slow_ema, lt_sma, row_meta=u_row.to_dict()
         ),
-        width="stretch"
-    )
+        
 else:
     st.info(f"Chart for **{u_sym}** will render automatically once market scan data loads.")
 st.divider()
