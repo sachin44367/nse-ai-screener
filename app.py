@@ -1197,6 +1197,76 @@ def call_gemini_safe(api_key, prompt_text):
                     continue
                 break
     return f"⚠️ **Gemini API Notice:** `{last_err}`"
+@st.cache_data(ttl=600)
+def evaluate_batch_catalysts(api_key, symbols_tuple, directions_tuple):
+    """Fetch live news for top index candidates and return a structured Catalyst Verdict per symbol."""
+    if not api_key or not symbols_tuple:
+        return {}
+    news_payload = []
+    for sym, direction in zip(symbols_tuple, directions_tuple):
+        headlines = fetch_stock_news(sym)
+        news_payload.append(f"SYMBOL: {sym} | PROPOSED SIDE: {direction}\nHEADLINES:\n{headlines}\n")
+
+    prompt = (
+        "You are an institutional NSE risk & catalyst screener. For each stock below, check if live news/catalysts "
+        "SUPPORT, are NEUTRAL, or CONTRADICT/WARN against the proposed trade direction.\n"
+        "Return STRICTLY one line per stock in this exact format (no extra prose):\n"
+        "SYMBOL | STATUS | 6-WORD REASON\n"
+        "Where STATUS must be one of: ✅ CATALYST ALIGNED, ➖ NEUTRAL / TECHNICAL, or 🚫 NEWS CONFLICT\n\n"
+        + "\n".join(news_payload)
+    )
+    raw = call_gemini_safe(api_key, prompt)
+    verdicts = {}
+    for line in raw.splitlines():
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) >= 3:
+            verdicts[parts[0].upper()] = f"{parts[1]} — {parts[2]}"
+    return verdicts
+
+NSE_INDEX_CSV_URLS = {
+    "NIFTY 50": (
+        "https://niftyindices.com"
+    ),
+    "BANK NIFTY": (
+        "https://niftyindices.com"
+    ),
+    "NIFTY IT": (
+        "https://niftyindices.com"
+    ),
+    "NIFTY AUTO": (
+        "https://niftyindices.com"
+    ),
+    "NIFTY PHARMA": (
+        "https://niftyindices.com"
+    ),
+    "NIFTY METAL": (
+        "https://niftyindices.com"
+    ),
+    "NIFTY ENERGY": (
+        "https://niftyindices.com"
+    ),
+}
+
+@st.cache_data(ttl=86400)
+def fetch_all_nse_indices_live():
+    """Auto-fetch official NSE Index constituent CSVs with zero manual stock lists."""
+    from io import StringIO
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Accept": "text/csv,text/plain,*/*",
+    }
+    live_map = {}
+    for idx_name, url in NSE_INDEX_CSV_URLS.items():
+        try:
+            resp = requests.get(url, headers=headers, timeout=8)
+            if resp.status_code == 200 and "Symbol" in resp.text:
+                df_idx = pd.read_csv(StringIO(resp.text))
+                syms = set(df_idx["Symbol"].dropna().str.strip().str.upper().tolist())
+                if syms:
+                    live_map[idx_name] = syms
+        except Exception:
+            continue
+    return live_map
 
 def run_institutional_gemini(api_key, horizon_choice, index_df, breadth_df, subset_df, interval, fast_ema, med_ema, slow_ema, num_picks=5):
     blocks = []
@@ -1320,9 +1390,23 @@ else:
         b3.metric("Top Sector", breadth_df.iloc[0]["Sector"], f"{breadth_df.iloc[0]['Avg_Chg_Pct']}% Avg")
         st.dataframe(breadth_df, width="stretch", hide_index=True)
         # --- Interactive Index Click-to-Filter & Stock Quick-Inspect ---
-    INDEX_SECTOR_MAP = {
-        "All F&O": None,
-        "NIFTY 50": None,
+    # --- 100% Automated NSE Index Constituent Sync & Rebalancing Alert ---
+    LIVE_INDEX_MAP = fetch_all_nse_indices_live()
+
+    # Automatic change detection against session/saved snapshot (zero manual lists)
+    if "prev_nifty50_set" not in st.session_state and "NIFTY 50" in LIVE_INDEX_MAP:
+        st.session_state["prev_nifty50_set"] = LIVE_INDEX_MAP["NIFTY 50"]
+    elif "NIFTY 50" in LIVE_INDEX_MAP:
+        added_n50 = sorted(list(LIVE_INDEX_MAP["NIFTY 50"] - st.session_state["prev_nifty50_set"]))
+        removed_n50 = sorted(list(st.session_state["prev_nifty50_set"] - LIVE_INDEX_MAP["NIFTY 50"]))
+        if added_n50 or removed_n50:
+            st.warning(
+                f"🚨 **NIFTY 50 Rebalancing Detected:** Added `{', '.join(added_n50) or 'None'}` | "
+                f"Removed `{', '.join(removed_n50) or 'None'}` — Index filter auto-updated!"
+            )
+            st.session_state["prev_nifty50_set"] = LIVE_INDEX_MAP["NIFTY 50"]
+
+    FALLBACK_SECTOR_MAP = {
         "BANK NIFTY": ["BANKING", "FINANCE", "FINANCIAL"],
         "NIFTY IT": ["IT"],
         "NIFTY AUTO": ["AUTO"],
@@ -1331,132 +1415,116 @@ else:
         "NIFTY ENERGY": ["ENERGY", "OIL", "POWER"],
     }
 
+    INDEX_OPTIONS = ["NIFTY 50", "BANK NIFTY", "NIFTY IT", "NIFTY AUTO", "NIFTY PHARMA", "NIFTY METAL", "NIFTY ENERGY", "All F&O"]
     selected_idx = st.pills(
         "🏛️ Quick-Filter Prospective Trades by Index:",
-        options=list(INDEX_SECTOR_MAP.keys()),
-        default="All F&O",
+        options=INDEX_OPTIONS,
+        default="NIFTY 50",
     )
 
-    if selected_idx and selected_idx != "All F&O":
-       with st.container(border=True):
-            st.markdown(f"### 🎯 {selected_idx} — High-Conviction Asymmetric Setups")
+    if selected_idx:
+        with st.container(border=True):
+            is_live_csv = selected_idx in LIVE_INDEX_MAP
+            source_tag = f"Live NSE CSV ({len(LIVE_INDEX_MAP[selected_idx])} stocks)" if is_live_csv else ("Full NSE F&O Universe" if selected_idx == "All F&O" else "Sector Map")
+            st.markdown(f"### 🎯 {selected_idx} [{source_tag}] — All-In-One Verified Setups")
+
             idx_df = full_df.copy()
-            target_sectors = INDEX_SECTOR_MAP[selected_idx]
-            if target_sectors and "Sector" in idx_df.columns:
+            if selected_idx == "All F&O":
+                idx_df = full_df.copy()
+            elif is_live_csv:
+                idx_df = idx_df[idx_df["Symbol"].isin(LIVE_INDEX_MAP[selected_idx])]
+            elif selected_idx in FALLBACK_SECTOR_MAP and "Sector" in idx_df.columns:
                 idx_df = idx_df[
-                    idx_df["Sector"].str.upper().str.contains("|".join(target_sectors), na=False)
+                    idx_df["Sector"].str.upper().str.contains("|".join(FALLBACK_SECTOR_MAP[selected_idx]), na=False)
                 ]
 
-            # Strict institutional gate: requires ADX >= 20, |CLV| >= 0.25, and an active trigger            # Strict institutional alignment: ADX >= 25 & |CLV| >= 0.40 (or 2+ strategies with ADX >= 22)
-            has_multi = (
-                idx_df["Asym Strategy"].str.contains("\\+", na=False)
-                if "Asym Strategy" in idx_df.columns
-                else False
-            )
-            asym_ok = (
-                (idx_df["Asym Strategy"] != "Standard")
-                if "Asym Strategy" in idx_df.columns
-                else False
-            )
-            strict_align = (
-                (idx_df["ADX (14)"] >= 25.0) & (idx_df["CLV"].abs() >= 0.40)
-                if ("ADX (14)" in idx_df.columns and "CLV" in idx_df.columns)
-                else True
-            )
-            combo_align = (
-                has_multi
-                & (idx_df["ADX (14)"] >= 22.0)
-                & (idx_df["CLV"].abs() >= 0.30)
-                if ("ADX (14)" in idx_df.columns and "CLV" in idx_df.columns)
-                else False
+
+            # 1. Index vs. Market Trend Alignment Check
+            nifty_chg = float(index_df[index_df["Index"].str.contains("NIFTY 50", case=False, na=False)]["Change %"].iloc[0]) if not index_df.empty else 0.0
+            idx_match = index_df[index_df["Index"].str.contains(selected_idx.replace("NIFTY ", ""), case=False, na=False)] if not index_df.empty else pd.DataFrame()
+            idx_chg = float(idx_match["Change %"].iloc[0]) if not idx_match.empty else nifty_chg
+            idx_bias = str(idx_match["Bias"].iloc[0]) if not idx_match.empty else ("BULLISH" if idx_chg >= 0 else "BEARISH")
+            rel_vs_nifty = round(idx_chg - nifty_chg, 2)
+            st.caption(
+                f"**Index vs. Market Regime:** `{selected_idx}` ({idx_chg:+.2f}%, {idx_bias}) vs. `NIFTY 50` ({nifty_chg:+.2f}%) | "
+                f"**Relative Strength:** `{rel_vs_nifty:+.2f}%`"
             )
 
-            qual_df = idx_df[asym_ok & (strict_align | combo_align)].copy()
+            # 2. Full Multi-Parameter Quantitative Gate (Sidebar RVOL/ATR + Traps + ADX/CLV + Asymmetric Setup)
+            rvol_ok = idx_df["RVOL"] >= min_rvol
+            atr_ok = idx_df["ATR %"] >= min_atr
+            valid_ok = (~idx_df["Is_Invalidated"]) if "Is_Invalidated" in idx_df.columns else True
+            adx_ok = (idx_df["ADX (14)"] >= 25.0) if "ADX (14)" in idx_df.columns else True
+            clv_ok = (idx_df["CLV"].abs() >= 0.40) if "CLV" in idx_df.columns else True
+            asym_ok = (idx_df["Asym Strategy"] != "Standard") if "Asym Strategy" in idx_df.columns else False
 
-            # Rank by Conviction Score (2+ strategies first, then ADX + CLV strength)
-            if not qual_df.empty:
-                multi_bonus = (
-                    qual_df["Asym Strategy"].str.contains("\\+", na=False).astype(int)
-                    * 40
-                )
-                active_bonus = (
-                    ~qual_df["Intra Setup"].str.contains("WATCH", na=False)
-                ).astype(int) * 25
-                qual_df["Conviction"] = (
-                    multi_bonus
-                    + active_bonus
-                    + qual_df["ADX (14)"]
-                    + (qual_df["CLV"].abs() * 20)
-                ).round(1)
-                qual_df = (
-                    qual_df.sort_values("Conviction", ascending=False)
-                    .head(8)
-                    .reset_index(drop=True)
-                )
+            # Direction must align with Index/Market trend (no fighting strong index trend)
+            dir_aligned = (
+                ((idx_df["CLV"] > 0) & (idx_chg >= -0.35))
+                | ((idx_df["CLV"] < 0) & (idx_chg <= 0.35))
+            )
+
+            qual_df = idx_df[rvol_ok & atr_ok & valid_ok & adx_ok & clv_ok & asym_ok & dir_aligned].copy()
 
             if qual_df.empty:
                 st.info(
-                    f"No setups currently meet ADX ≥ 25 & |CLV| ≥ 0.40 in {selected_idx}."
+                    f"No stocks in {selected_idx} currently pass all gates (Index Trend + RVOL ≥ {min_rvol} + ATR ≥ {min_atr}% + ADX ≥ 25 + |CLV| ≥ 0.40 + No Traps)."
                 )
             else:
+                # Rank by Conviction Score and keep Top 6
+                multi_bonus = qual_df["Asym Strategy"].str.contains("\\+", na=False).astype(int) * 40
+                active_bonus = (~qual_df["Intra Setup"].str.contains("WATCH", na=False)).astype(int) * 25
+                qual_df["Conviction"] = (
+                    multi_bonus + active_bonus + qual_df["ADX (14)"] + (qual_df["CLV"].abs() * 20) + (qual_df["RVOL"] * 5)
+                ).round(1)
+                qual_df = qual_df.sort_values("Conviction", ascending=False).head(6).reset_index(drop=True)
+
+                # 3. Automatic Live News & Catalyst Verification
+                qual_df["Side"] = np.where(qual_df["CLV"] >= 0, "LONG", "SHORT")
+                if api_key:
+                    with st.spinner(f"Auto-verifying live news & catalysts for top {len(qual_df)} {selected_idx} setups..."):
+                        cat_map = evaluate_batch_catalysts(
+                            api_key,
+                            tuple(qual_df["Symbol"].tolist()),
+                            tuple(qual_df["Side"].tolist()),
+                        )
+                    qual_df["Catalyst / News"] = qual_df["Symbol"].map(
+                        lambda s: cat_map.get(s.upper(), "➖ NEUTRAL / TECHNICAL — No adverse headline")
+                    )
+                else:
+                    qual_df["Catalyst / News"] = "🔑 Add Gemini Key in sidebar for auto-news check"
+
                 display_cols = [
-                    c
-                    for c in [
-                        "Symbol",
-                        "Conviction",
-                        "Asym Strategy",
-                        "Intra Setup",
-                        "LTP",
-                        "Entry Price",
-                        "Stop Loss",
-                        "Target Price",
-                        "R:R",
-                        "Qty (Shares)",
-                        "ADX (14)",
-                        "CLV",
-                    ]
-                    if c in qual_df.columns
+                    c for c in [
+                        "Symbol", "Side", "Conviction", "Asym Strategy", "Catalyst / News",
+                        "LTP", "Entry Price", "Stop Loss", "Target Price", "R:R", "Qty (Shares)",
+                        "RVOL", "ADX (14)", "CLV"
+                    ] if c in qual_df.columns
                 ]
 
-                def color_long_short_orange_rows(row):
-                    setup_txt = (
-                        str(row.get("Intra Setup", ""))
-                        + " "
-                        + str(row.get("Swing Signal", ""))
-                    )
-                    clv_val = float(row.get("CLV", 0))
-                    is_watch = "WATCH" in setup_txt
-                    is_long_sig = ("LONG" in setup_txt or "BUY" in setup_txt) and clv_val >= 0.40
-                    is_short_sig = ("SHORT" in setup_txt or "SELL" in setup_txt) and clv_val <= -0.40
-
-                    # Orange: WATCH setup or conflicting signal vs CLV direction
-                    if is_watch or (not is_long_sig and not is_short_sig):
-                        return [
-                            "background-color: rgba(245, 158, 11, 0.22); font-weight: 600"
-                        ] * len(row)
-                    if is_short_sig:
-                        return [
-                            "background-color: rgba(239, 68, 68, 0.20); font-weight: 600"
-                        ] * len(row)
-                    return [
-                        "background-color: rgba(16, 185, 129, 0.20); font-weight: 600"
-                    ] * len(row)
+                def color_verified_rows(row):
+                    cat_txt = str(row.get("Catalyst / News", ""))
+                    setup_txt = str(row.get("Intra Setup", ""))
+                    # Orange if News Conflict OR still waiting for Watch trigger
+                    if "NEWS CONFLICT" in cat_txt or "WATCH" in setup_txt:
+                        return ["background-color: rgba(245, 158, 11, 0.22); font-weight: 600"] * len(row)
+                    if str(row.get("Side", "")) == "SHORT":
+                        return ["background-color: rgba(239, 68, 68, 0.20); font-weight: 600"] * len(row)
+                    return ["background-color: rgba(16, 185, 129, 0.20); font-weight: 600"] * len(row)
 
                 styled_qual = (
                     qual_df[display_cols]
-                    .style.apply(color_long_short_orange_rows, axis=1)
-                    .format(
-                        {
-                            "Conviction": "{:.1f}",
-                            "LTP": "{:.2f}",
-                            "Entry Price": "{:.2f}",
-                            "Stop Loss": "{:.2f}",
-                            "Target Price": "{:.2f}",
-                            "ADX (14)": "{:.1f}",
-                            "CLV": "{:.2f}",
-                        },
-                        na_rep="-",
-                    )
+                    .style.apply(color_verified_rows, axis=1)
+                    .format({
+                        "Conviction": "{:.1f}",
+                        "LTP": "{:.2f}",
+                        "Entry Price": "{:.2f}",
+                        "Stop Loss": "{:.2f}",
+                        "Target Price": "{:.2f}",
+                        "RVOL": "{:.2f}",
+                        "ADX (14)": "{:.1f}",
+                        "CLV": "{:.2f}",
+                    }, na_rep="-")
                 )
 
                 event = st.dataframe(
@@ -1467,48 +1535,25 @@ else:
                     selection_mode="single-row",
                 )
 
-                selected_rows = (
-                    event.selection.rows
-                    if event and hasattr(event, "selection")
-                    else []
-                )
+                selected_rows = event.selection.rows if event and hasattr(event, "selection") else []
                 if selected_rows:
                     pick = qual_df.iloc[selected_rows[0]]
                     st.divider()
                     st.markdown(
-                        f"#### 📌 Deep-Dive Trade Plan: **{pick['Symbol']}** ({pick.get('Asym Strategy', 'Setup')})"
+                        f"#### 📌 Execution Plan: **{pick['Symbol']}** ({pick['Side']} | {pick.get('Asym Strategy')}) — `{pick.get('Catalyst / News')}`"
                     )
                     m1, m2, m3, m4, m5, m6 = st.columns(6)
-                    m1.metric(
-                        "Current LTP",
-                        f"₹{pick['LTP']:,.2f}",
-                        f"{pick['Day Chg %']}%",
-                    )
-                    m2.metric(
-                        "Entry Trigger",
-                        f"₹{pick.get('Entry Price', pick['LTP']):,.2f}",
-                    )
+                    m1.metric("Current LTP", f"₹{pick['LTP']:,.2f}", f"{pick['Day Chg %']}%")
+                    m2.metric("Entry Trigger", f"₹{pick.get('Entry Price', pick['LTP']):,.2f}")
                     m3.metric("Stop Loss", f"₹{pick['Stop Loss']:,.2f}")
-                    m4.metric(
-                        "Target Price",
-                        f"₹{pick['Target Price']:,.2f}",
-                        pick.get("R:R", ""),
-                    )
-                    m5.metric(
-                        "Position Size",
-                        f"{pick['Qty (Shares)']} Qty",
-                        f"Risk ₹{max_risk_rs:,.0f}",
-                    )
-                    m6.metric(
-                        "ADX / CLV",
-                        f"{pick.get('ADX (14)', 0)} / {pick.get('CLV', 0)}",
-                    )
+                    m4.metric("Target Price", f"₹{pick['Target Price']:,.2f}", pick.get("R:R", ""))
+                    m5.metric("Position Size", f"{pick['Qty (Shares)']} Qty", f"Risk ₹{max_risk_rs:,.0f}")
+                    m6.metric("RVOL / ADX / CLV", f"{pick.get('RVOL')}x | {pick.get('ADX (14)')} | {pick.get('CLV')}")
                 else:
                     st.caption(
-                        "🟢 Green = Confirmed Long (ADX ≥ 25, CLV ≥ +0.40) | 🔴 Red = Confirmed Short (ADX ≥ 25, CLV ≤ -0.40) | 🟠 Orange = Watch / Wait for Entry Trigger"
+                        "🟢 Green = All-Clear Long (Index Aligned + RVOL + ADX ≥ 25 + CLV ≥ +0.40 + Clean News) | "
+                        "🔴 Red = All-Clear Short | 🟠 Orange = Wait for Trigger or News Conflict"
                     )
-
-
     tab_guard, tab_coil, tab_idx, tab_scalp, tab_intra, tab_swing, tab_short, tab_long = st.tabs([
         "🛡️ Active Position Guardian",
         "💥 Pre-Breakout Coil",
