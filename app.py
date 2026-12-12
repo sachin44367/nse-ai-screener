@@ -638,6 +638,7 @@ for ticker in tickers:
                 long_term_sig = "CORE HOLD / BUY ON DIPS"
             else:
                 long_term_sig = "NONE"
+
             # --- 1. Asymmetric Strategy Archetype Tagging ---
             asym_strategies = []
             if squeeze_score >= 55 and adx_14 >= 18.0 and abs(clv) >= 0.25:
@@ -655,34 +656,31 @@ for ticker in tickers:
                 and adx_14 >= 22.0
             ):
                 asym_strategies.append("3. RS Leader Breakout")
-            asym_tag = (
-                " + ".join(asym_strategies) if asym_strategies else "Standard"
-            )
+            asym_tag = " + ".join(asym_strategies) if asym_strategies else "Standard"
 
-            # --- 2. Automatic Risk-to-Reward & Position Sizing (Uses your sidebar max_risk_rs) ---
+            # --- 2. Automatic Risk-to-Reward & Position Sizing ---
             if "COILED" in pre_breakout_bias or "WATCH" in intra_setup:
-             entry_price = round(
-                 max(pdh, orb_high)
-                 if day_chg_pct >= 0
-                 else min(pdl, orb_low),
-                 2,
-             )
+                entry_price = round(
+                    max(pdh, orb_high) if day_chg_pct >= 0 else min(pdl, orb_low),
+                    2,
+                )
             else:
-             entry_price = round(ltp, 2)
-            risk_per_share = abs(ltp - sl_level)
-            if risk_per_share < (ltp * 0.002):
-                risk_per_share = round(ltp * 0.003, 2)
+                entry_price = round(ltp, 2)
+
+            risk_per_share = abs(entry_price - sl_level)
+            if risk_per_share < (entry_price * 0.002):
+                risk_per_share = round(entry_price * 0.003, 2)
                 sl_level = (
-                    (ltp - risk_per_share)
+                    (entry_price - risk_per_share)
                     if day_chg_pct >= 0
-                    else (ltp + risk_per_share)
+                    else (entry_price + risk_per_share)
                 )
 
             rr_mult = 3.0 if "1. Volatility Coil" in asym_tag else 2.5
             target_price = (
-                (ltp + (risk_per_share * rr_mult))
+                (entry_price + (risk_per_share * rr_mult))
                 if day_chg_pct >= 0
-                else (ltp - (risk_per_share * rr_mult))
+                else (entry_price - (risk_per_share * rr_mult))
             )
             suggested_qty = max(1, int(max_risk_rs // risk_per_share))
 
@@ -721,6 +719,7 @@ for ticker in tickers:
         except Exception:
             continue
     return pd.DataFrame(rows)
+
 
 
 def compute_bottom_up_breadth(full_df):
