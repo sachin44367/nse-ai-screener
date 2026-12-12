@@ -416,7 +416,8 @@ def run_alert_scan(capital=100000, risk_pct=1.0):
             recent_vols = today_df["Volume"].iloc[-11:-1]
             avg_5m_vol = float(recent_vols.mean()) if len(recent_vols) >= 3 else 0
             vol_spike = round(float(today_df["Volume"].iloc[-1]) / avg_5m_vol, 1) if avg_5m_vol > 0 else 1.0
-            sym = ticker.replace(".NS", "")            adx_14 = round(float(compute_adx(high_d, low_d, close_d, 14).iloc[-1]), 1)
+            sym = ticker.replace(".NS", "")            
+            adx_14 = round(float(compute_adx(high_d, low_d, close_d, 14).iloc[-1]), 1)
             if pd.isna(adx_14):
                 adx_14 = 0.0
             clv = round(
