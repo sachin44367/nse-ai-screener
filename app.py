@@ -1689,51 +1689,10 @@ else:
                         "🔴 Red = All-Clear Short | 🟠 Orange = Wait for Trigger or News Conflict"
                     )
 
-                    st.divider()
-                    pick_side = str(pick.get("Side", "LONG" if float(pick.get("CLV", 0)) >= 0 else "SHORT"))
-                    pick_entry = float(pick.get("Entry Price", pick["LTP"]))
-                    pick_ltp = float(pick["LTP"])
-                    pick_sl = float(pick["Stop Loss"])
-                    pick_tgt = float(pick["Target Price"])
-                    pick_qty = int(pick["Qty (Shares)"])
-
-                    # Auto-detect if entry is immediate (LONG/SHORT) or waiting for trigger (PENDING)
-                    is_pending = (
-                        (pick_side == "LONG" and pick_ltp < pick_entry * 0.999)
-                        or (pick_side == "SHORT" and pick_ltp > pick_entry * 1.001)
+                    st.caption(
+                        f"**Auto-Mode:** `{guard_side}` | Entry: `₹{pick_entry:.2f}` | "
+                        f"SL: `₹{pick_sl:.2f}` | Target: `₹{pick_tgt:.2f}` | Qty: `{pick_qty}`"
                     )
-                    guard_side = f"PENDING {pick_side}" if is_pending else pick_side
-
-                    g_btn_col, g_info_col = st.columns([2, 3])
-                    with g_btn_col:
-                        if st.button(
-                            f"🛡️ Send {pick['Symbol']} ({guard_side}) to Position Guardian",
-                            type="primary",
-                            key=f"send_guard_{pick['Symbol']}",
-                        ):
-                            cur_positions, cur_sha = load_github_positions(gh_token)
-                            updated_pos = [p for p in cur_positions if p["symbol"] != pick["Symbol"]]
-                            updated_pos.append({
-                                "symbol": pick["Symbol"],
-                                "side": guard_side,
-                                "entry": round(pick_entry, 2),
-                                "ref_ltp": round(pick_ltp, 2),
-                                "qty": pick_qty,
-                                "sl": round(pick_sl, 2),
-                                "target": round(pick_tgt, 2),
-                                "added_at": get_ist_now().strftime("%d %b %Y %I:%M %p IST"),
-                            })
-                            ok, msg = save_github_positions(gh_token, updated_pos, cur_sha)
-                            if ok:
-                                st.success(f"✅ {pick['Symbol']} ({guard_side}) saved to Active Position Guardian! {msg}")
-                                st.rerun()
-                            else:
-                                st.warning(msg)
-                    with g_info_col:
-                        st.caption(
-                            f"**Auto-Mode:** `{guard_side}` | Entry: `₹{pick_entry:.2f}` | "
-                            f"SL: `₹{pick_sl:.2f}` | Target: `₹{pick_tgt:.2f}` | Qty: `{pick_qty}`"
-                        )
 
     tab_guard, tab_coil, tab_idx, tab_scalp, tab_intra, tab_swing, tab_short, tab_long = st.tabs([
         "🛡️ Active Position Guardian",
