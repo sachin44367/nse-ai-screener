@@ -1827,11 +1827,11 @@ else:
                 w_eval = eval_df[eval_df["Symbol"] == watch_sym].iloc[0].to_dict()
                 w_row = full_df[full_df["Symbol"] == watch_sym].iloc[0]
                 
-                    plot_custom_chart(
-                        w_row["Ticker"], f"{watch_sym} (ACTIVE {w_eval['Side']})",
-                        "Intraday (Custom Tick)", custom_interval, fast_ema, med_ema, slow_ema, lt_sma,
-                        pos_overlay=w_eval
-                    ),
+                plot_custom_chart(
+                    w_row["Ticker"], f"{watch_sym} (ACTIVE {w_eval['Side']})",
+                    "Intraday (Custom Tick)", custom_interval, fast_ema, med_ema, slow_ema, lt_sma,
+                    pos_overlay=w_eval
+                ),
                     
                 
     with tab_coil:
@@ -1855,10 +1855,10 @@ else:
 
         idx_chart_mode = st.selectbox(f"{selected_index} Chart Timeframe", ["Intraday (Custom Tick)", "Daily (Custom EMAs & SMA)"], key="idx_chart_mode")
         
-            plot_custom_chart(
-                idx_ticker, selected_index, idx_chart_mode, custom_interval,
-                fast_ema, med_ema, slow_ema, lt_sma, row_meta=idx_meta
-            ),
+        plot_custom_chart(
+            idx_ticker, selected_index, idx_chart_mode, custom_interval,
+            fast_ema, med_ema, slow_ema, lt_sma, row_meta=idx_meta
+        ),
             
 
         const_tickers = INDEX_CONSTITUENTS[selected_index]
@@ -1879,10 +1879,10 @@ else:
                 const_chart_mode = st.selectbox("Chart Mode", ["Intraday (Custom Tick)", "Daily (Custom EMAs & SMA)"], key="const_chart_mode")
             c_row = const_df[const_df["Symbol"] == picked_const_sym].iloc[0]
             
-                plot_custom_chart(
-                    c_row["Ticker"], c_row["Symbol"], const_chart_mode, custom_interval,
-                    fast_ema, med_ema, slow_ema, lt_sma, row_meta=c_row.to_dict()
-                ),
+            plot_custom_chart(
+                c_row["Ticker"], c_row["Symbol"], const_chart_mode, custom_interval,
+                fast_ema, med_ema, slow_ema, lt_sma, row_meta=c_row.to_dict()
+            ),
                 
 
     with tab_scalp:
@@ -2074,10 +2074,10 @@ with u2:
 if not full_df.empty and "Symbol" in full_df.columns and u_sym in full_df["Symbol"].values:
     u_row = full_df[full_df["Symbol"] == u_sym].iloc[0]
     
-        plot_custom_chart(
-            u_row["Ticker"], u_row["Symbol"], u_mode, custom_interval,
-            fast_ema, med_ema, slow_ema, lt_sma, row_meta=u_row.to_dict()
-        ),
+    plot_custom_chart(
+        u_row["Ticker"], u_row["Symbol"], u_mode, custom_interval,
+        fast_ema, med_ema, slow_ema, lt_sma, row_meta=u_row.to_dict()
+    ),
         
 else:
     st.info(f"Chart for **{u_sym}** will render automatically once market scan data loads.")
