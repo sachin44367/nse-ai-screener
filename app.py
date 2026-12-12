@@ -1628,7 +1628,7 @@ else:
                     pick = qual_df.iloc[selected_rows[0]]
                     st.divider()
                     st.markdown(
-                        f"#### 📌 Execution Plan: **{pick['Symbol']}** ({pick['Side']} | {pick.get('Asym Strategy')}) — `{pick.get('Catalyst / News')}`"
+                        f"#### 📌 Execution Plan: **{pick['Symbol']}** ({pick.get('Side', '')} | {pick.get('Asym Strategy')}) — `{pick.get('Catalyst / News')}`"
                     )
                     m1, m2, m3, m4, m5, m6 = st.columns(6)
                     m1.metric("Current LTP", f"₹{pick['LTP']:,.2f}", f"{pick['Day Chg %']}%")
@@ -1637,11 +1637,58 @@ else:
                     m4.metric("Target Price", f"₹{pick['Target Price']:,.2f}", pick.get("R:R", ""))
                     m5.metric("Position Size", f"{pick['Qty (Shares)']} Qty", f"Risk ₹{max_risk_rs:,.0f}")
                     m6.metric("RVOL / ADX / CLV", f"{pick.get('RVOL')}x | {pick.get('ADX (14)')} | {pick.get('CLV')}")
+
+                    st.divider()
+                    pick_side = str(pick.get("Side", "LONG" if float(pick.get("CLV", 0)) >= 0 else "SHORT"))
+                    pick_entry = float(pick.get("Entry Price", pick["LTP"]))
+                    pick_ltp = float(pick["LTP"])
+                    pick_sl = float(pick["Stop Loss"])
+                    pick_tgt = float(pick["Target Price"])
+                    pick_qty = int(pick["Qty (Shares)"])
+
+                    # Auto-detect if entry is immediate (LONG/SHORT) or waiting for trigger (PENDING)
+                    is_pending = (
+                        (pick_side == "LONG" and pick_ltp < pick_entry * 0.999)
+                        or (pick_side == "SHORT" and pick_ltp > pick_entry * 1.001)
+                    )
+                    guard_side = f"PENDING {pick_side}" if is_pending else pick_side
+
+                    g_btn_col, g_info_col = st.columns([2, 3])
+                    with g_btn_col:
+                        if st.button(
+                            f"🛡️ Send {pick['Symbol']} ({guard_side}) to Position Guardian",
+                            type="primary",
+                            key=f"send_guard_{pick['Symbol']}",
+                        ):
+                            cur_positions, cur_sha = load_github_positions(gh_token)
+                            updated_pos = [p for p in cur_positions if p["symbol"] != pick["Symbol"]]
+                            updated_pos.append({
+                                "symbol": pick["Symbol"],
+                                "side": guard_side,
+                                "entry": round(pick_entry, 2),
+                                "ref_ltp": round(pick_ltp, 2),
+                                "qty": pick_qty,
+                                "sl": round(pick_sl, 2),
+                                "target": round(pick_tgt, 2),
+                                "added_at": get_ist_now().strftime("%d %b %Y %I:%M %p IST"),
+                            })
+                            ok, msg = save_github_positions(gh_token, updated_pos, cur_sha)
+                            if ok:
+                                st.success(f"✅ {pick['Symbol']} ({guard_side}) saved to Active Position Guardian! {msg}")
+                                st.rerun()
+                            else:
+                                st.warning(msg)
+                    with g_info_col:
+                        st.caption(
+                            f"**Auto-Mode:** `{guard_side}` | Entry: `₹{pick_entry:.2f}` | "
+                            f"SL: `₹{pick_sl:.2f}` | Target: `₹{pick_tgt:.2f}` | Qty: `{pick_qty}`"
+                        )
                 else:
                     st.caption(
                         "🟢 Green = All-Clear Long (Index Aligned + RVOL + ADX ≥ 25 + CLV ≥ +0.40 + Clean News) | "
                         "🔴 Red = All-Clear Short | 🟠 Orange = Wait for Trigger or News Conflict"
                     )
+
                     st.divider()
                     pick_side = str(pick.get("Side", "LONG" if float(pick.get("CLV", 0)) >= 0 else "SHORT"))
                     pick_entry = float(pick.get("Entry Price", pick["LTP"]))
