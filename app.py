@@ -912,12 +912,14 @@ def add_chart_indicators(df, show_bb=True, show_st=True):
     df["RSI14"] = compute_rsi(df["Close"], 14)
     return df
 
+@st.cache_data(ttl=300)
 def compute_liquidity_and_swings(ticker, d_swing=10, w_swing=20, m_swing=63):
     df_1y = yf.download(ticker, period="max", interval="1d", progress=False)
     if isinstance(df_1y.columns, pd.MultiIndex):
         df_1y.columns = df_1y.columns.get_level_values(0)
     if len(df_1y) < 30:
         return None
+
     w52_high = round(float(df_1y["High"].iloc[-min(252, len(df_1y)) :].max()), 2)
     w52_low = round(float(df_1y["Low"].iloc[-min(252, len(df_1y)) :].min()), 2)
     ath = round(float(df_1y["High"].max()), 2)
@@ -931,40 +933,70 @@ def compute_liquidity_and_swings(ticker, d_swing=10, w_swing=20, m_swing=63):
         "PDC": round(pdc, 2),
     }
 
-    d_len = min(int(d_swing), len(df_1y) - 1)
-    w_len = min(int(w_swing), len(df_1y) - 1)
-    m_len = min(int(m_swing), len(df_1y) - 1)
+    hist = df_1y.iloc[:-1]
+    d_len = min(int(d_swing), len(hist))
+    w_len = min(int(w_swing), len(hist))
+    m_len = min(int(m_swing), len(hist))
 
     swings = {
-        "D_SH": round(float(df_1y["High"].iloc[-(d_len + 1):-1].max()), 2),
-        "D_SL": round(float(df_1y["Low"].iloc[-(d_len + 1):-1].min()), 2),
-        "W_SH": round(float(df_1y["High"].iloc[-(w_len + 1):-1].max()), 2),
-        "W_SL": round(float(df_1y["Low"].iloc[-(w_len + 1):-1].min()), 2),
-        "M_SH": round(float(df_1y["High"].iloc[-(m_len + 1):-1].max()), 2),
-        "M_SL": round(float(df_1y["Low"].iloc[-(m_len + 1):-1].min()), 2),
+        "D_SH": round(float(hist["High"].iloc[-d_len:].max()), 2),
+        "D_SL": round(float(hist["Low"].iloc[-d_len:].min()), 2),
+        "W_SH": round(float(hist["High"].iloc[-w_len:].max()), 2),
+        "W_SL": round(float(hist["Low"].iloc[-w_len:].min()), 2),
+        "M_SH": round(float(hist["High"].iloc[-m_len:].max()), 2),
+        "M_SL": round(float(hist["Low"].iloc[-m_len:].min()), 2),
     }
 
-    vp_df = df_1y.iloc[-60:].copy()
-    p_min, p_max = float(vp_df["Low"].min()), float(vp_df["High"].max())
-    bins = np.linspace(p_min, p_max, 25)
-    vol_by_bin = np.zeros(len(bins) - 1)
-    for _, r in vp_df.iterrows():
-        mid_p = (float(r["High"]) + float(r["Low"]) + float(r["Close"])) / 3
-        idx = min(max(int(np.digitize(mid_p, bins)) - 1, 0), len(vol_by_bin) - 1)
-        vol_by_bin[idx] += float(r["Volume"])
+    # --- Dual Institutional Liquidity Zones (Supply Above LTP & Demand Below LTP) ---
+    curr_close = float(df_1y["Close"].iloc[-1])
+    recent_90 = hist.iloc[-min(90, len(hist)) :].copy()
+    recent_90["TP"] = (recent_90["High"] + recent_90["Low"] + recent_90["Close"]) / 3.0
 
-    poc_idx = int(np.argmax(vol_by_bin))
-    poc_price = round((bins[poc_idx] + bins[poc_idx + 1]) / 2, 2)
-    high_vol_bins = np.where(vol_by_bin >= vol_by_bin.max() * 0.65)[0]
-    liq_low = round(float(bins[high_vol_bins.min()]), 2)
-    liq_high = round(float(bins[high_vol_bins.max() + 1]), 2)
+    above_df = recent_90[recent_90["High"] >= curr_close]
+    if not above_df.empty:
+        sup_idx = above_df["Volume"].idxmax()
+        sup_poc = round(float(above_df.loc[sup_idx, "TP"]), 2)
+        sup_hi = round(float(above_df.loc[sup_idx, "High"]), 2)
+        sup_lo = round(float(above_df.loc[sup_idx, "Low"]), 2)
+    else:
+        sup_poc = swings["W_SH"]
+        sup_hi = swings["M_SH"]
+        sup_lo = swings["D_SH"]
+
+    below_df = recent_90[recent_90["Low"] <= curr_close]
+    if not below_df.empty:
+        dem_idx = below_df["Volume"].idxmax()
+        dem_poc = round(float(below_df.loc[dem_idx, "TP"]), 2)
+        dem_hi = round(float(below_df.loc[dem_idx, "High"]), 2)
+        dem_lo = round(float(below_df.loc[dem_idx, "Low"]), 2)
+    else:
+        dem_poc = swings["W_SL"]
+        dem_hi = swings["D_SL"]
+        dem_lo = swings["M_SL"]
+
+    # --- Short-Term (20D) & Long-Term (200D SMA / 63D) Support & Resistance ---
+    ema20_val = round(float(df_1y["Close"].ewm(span=20, adjust=False).mean().iloc[-1]), 2)
+    ema50_val = round(float(df_1y["Close"].ewm(span=50, adjust=False).mean().iloc[-1]), 2)
+    sma200_val = round(float(df_1y["Close"].rolling(min(200, len(df_1y))).mean().iloc[-1]), 2)
+
     return {
         "ohlc": ohlc,
         "swings": swings,
         "extremes": {"W52_H": w52_high, "W52_L": w52_low, "ATH": ath, "ATL": atl},
-        "poc": poc_price,
-        "liq_high": liq_high,
-        "liq_low": liq_low,
+        "supply_zone": {"poc": sup_poc, "hi": sup_hi, "lo": sup_lo},
+        "demand_zone": {"poc": dem_poc, "hi": dem_hi, "lo": dem_lo},
+        "sr_levels": {
+            "ST_RES": swings["W_SH"],
+            "ST_SUP": swings["W_SL"],
+            "LT_RES": swings["M_SH"],
+            "LT_SUP": swings["M_SL"],
+            "EMA20": ema20_val,
+            "EMA50": ema50_val,
+            "SMA200": sma200_val,
+        },
+        "poc": dem_poc,
+        "liq_high": sup_hi,
+        "liq_low": dem_lo,
     }
 @st.fragment
 def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, med_ema, slow_ema, lt_sma, row_meta=None, pos_overlay=None):
@@ -1087,24 +1119,54 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         add_lvl(o["PDL"], f"PDL {o['PDL']}", "#dc2626", "dash", 1.3, force_show=True)
         add_lvl(o["PDC"], f"PDC {o['PDC']}", "#64748b", "dot", 1.2)
 
-    if show_liq and struct_data:
-        s = struct_data["swings"]
-        if struct_data["liq_high"] >= y_min_bound and struct_data["liq_low"] <= y_max_bound:
-            fig.add_hrect(
-                y0=max(struct_data["liq_low"], y_min_bound),
-                y1=min(struct_data["liq_high"], y_max_bound),
-                fillcolor="rgba(56, 189, 248, 0.12)",
+        if show_liq and struct_data:
+            s = struct_data["swings"]
+
+            # 1. Overhead Supply (Resistance) Liquidity Zone — Shaded Red Band
+            sz = struct_data.get("supply_zone")
+            if sz:
+                fig.add_hrect(
+                y0=sz["lo"],
+                y1=sz["hi"],
+                fillcolor="rgba(239, 68, 68, 0.12)",
                 line_width=0,
                 row=1,
                 col=1,
-            )
-        add_lvl(struct_data["poc"], f"POC {struct_data['poc']}", "#0284c7", "dashdot", 1.3)
-        add_lvl(s["D_SH"], f"{int(d_swing)}D-Hi {s['D_SH']}", "#16a34a", "dot", 1.2, force_show=True)
-        add_lvl(s["D_SL"], f"{int(d_swing)}D-Lo {s['D_SL']}", "#dc2626", "dot", 1.2, force_show=True)
-        add_lvl(s["W_SH"], f"{int(w_swing)}D-Hi {s['W_SH']}", "#15803d", "dash", 1.2, force_show=True)
-        add_lvl(s["W_SL"], f"{int(w_swing)}D-Lo {s['W_SL']}", "#b91c1c", "dash", 1.2, force_show=True)
-        add_lvl(s["M_SH"], f"{int(m_swing)}D-Hi {s['M_SH']}", "#166534", "solid", 1.3, force_show=True)
-        add_lvl(s["M_SL"], f"{int(m_swing)}D-Lo {s['M_SL']}", "#991b1b", "solid", 1.3, force_show=True)
+                )
+                add_lvl(sz["poc"], f"Supply Liq (Res) {sz['poc']}", "#dc2626", "dashdot", 1.4, force_show=True)
+
+            # 2. Underfoot Demand (Support) Liquidity Zone — Shaded Green Band
+            dz = struct_data.get("demand_zone")
+            if dz:
+                fig.add_hrect(
+                y0=dz["lo"],
+                y1=dz["hi"],
+                fillcolor="rgba(34, 197, 94, 0.12)",
+                line_width=0,
+                row=1,
+                col=1,
+                )
+                add_lvl(dz["poc"], f"Demand Liq (Sup) {dz['poc']}", "#16a34a", "dashdot", 1.4, force_show=True)
+
+            # 3. Short-Term & Long-Term Support / Resistance + Custom Swings
+            sr = struct_data.get("sr_levels", {})
+            add_lvl(s["D_SH"], f"{int(d_swing)}D-Hi {s['D_SH']}", "#15803d", "dot", 1.2, force_show=True)
+            add_lvl(s["D_SL"], f"{int(d_swing)}D-Lo {s['D_SL']}", "#b91c1c", "dot", 1.2, force_show=True)
+            add_lvl(s["W_SH"], f"ST-Res ({int(w_swing)}D) {s['W_SH']}", "#ea580c", "dash", 1.3, force_show=True)
+            add_lvl(s["W_SL"], f"ST-Sup ({int(w_swing)}D) {s['W_SL']}", "#0d9488", "dash", 1.3, force_show=True)
+            add_lvl(s["M_SH"], f"LT-Res ({int(m_swing)}D) {s['M_SH']}", "#991b1b", "solid", 1.4, force_show=True)
+            add_lvl(s["M_SL"], f"LT-Sup ({int(m_swing)}D) {s['M_SL']}", "#065f46", "solid", 1.4, force_show=True)
+            if sr.get("EMA50"):
+                add_lvl(sr["EMA50"], f"EMA50 (ST S/R) {sr['EMA50']}", "#6366f1", "dot", 1.2)
+            if sr.get("SMA200"):
+                add_lvl(sr["SMA200"], f"SMA200 (LT S/R) {sr['SMA200']}", "#4f46e5", "dash", 1.3)
+
+            # 4. 52-Week & All-Time High / Low
+            ex = struct_data.get("extremes", {})
+            add_lvl(ex.get("ATH"), f"ATH {ex.get('ATH')}", "#9333ea", "solid", 1.5, force_show=True)
+            add_lvl(ex.get("W52_H"), f"52W-Hi {ex.get('W52_H')}", "#2563eb", "dash", 1.4, force_show=True)
+            add_lvl(ex.get("W52_L"), f"52W-Lo {ex.get('W52_L')}", "#e11d48", "dash", 1.4)
+            add_lvl(ex.get("ATL"), f"ATL {ex.get('ATL')}", "#881337", "dot", 1.3)
 
     if pos_overlay:
         side_str = str(pos_overlay.get("Side", "LONG")).upper()
@@ -1859,15 +1921,8 @@ else:
                         st.rerun()
 
                 w_eval = eval_df[eval_df["Symbol"] == watch_sym].iloc[0].to_dict()
-                w_row = full_df[full_df["Symbol"] == watch_sym].iloc[0]
-                
-                plot_custom_chart(
-                    w_row["Ticker"], f"{watch_sym} (ACTIVE {w_eval['Side']})",
-                    "Intraday (Custom Tick)", custom_interval, fast_ema, med_ema, slow_ema, lt_sma,
-                    pos_overlay=w_eval
-                ),
-                    
-                
+                w_row = full_df[full_df["Symbol"] == watch_sym].iloc[0] 
+                                      
     with tab_coil:
         st.subheader("💥 Institutional Pre-Breakout Coil Scanner (Stocks About to Shoot Either Side)")
         coil_df = full_df[full_df["Squeeze Score"] >= 45].sort_values(by=["Squeeze Score", "RVOL"], ascending=[False, False]).copy()
