@@ -720,8 +720,6 @@ for ticker in tickers:
             continue
     return pd.DataFrame(rows)
 
-
-
 def compute_bottom_up_breadth(full_df):
     if full_df.empty:
     if not full_df.empty and "Symbol" in full_df.columns:
