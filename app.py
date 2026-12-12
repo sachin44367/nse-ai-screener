@@ -437,12 +437,12 @@ def _chunked_yf_download(t_list, per, itv, chunk_size=50):
 data_d = _chunked_yf_download(tickers, "1y", "1d")
 data_i = _chunked_yf_download(tickers, period_i, interval)
 
-    for ticker in tickers:
-        try:
-            df_d = data_d[ticker].dropna(how="all") if len(tickers) > 1 else data_d
-            df_i = data_i[ticker].dropna(how="all") if len(tickers) > 1 else data_i
-            if len(df_d) < 60 or df_i.empty:
-                continue
+for ticker in tickers:
+    try:
+        df_d = data_d[ticker].dropna(how="all") if len(tickers) > 1 else data_d
+        df_i = data_i[ticker].dropna(how="all") if len(tickers) > 1 else data_i
+        if len(df_d) < 60 or df_i.empty:
+            continue
 
             close_d = df_d["Close"]
             high_d = df_d["High"]
