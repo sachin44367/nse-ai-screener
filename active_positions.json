@@ -18,5 +18,15 @@
     "sl": 342.56,
     "target": 367.21,
     "added_at": "12 Dec 2026 04:09 PM IST"
+  },
+  {
+    "symbol": "ULTRACEMCO",
+    "side": "PENDING LONG",
+    "entry": 12278.0,
+    "ref_ltp": 12200.0,
+    "qty": 7,
+    "sl": 12135.89,
+    "target": 12704.34,
+    "added_at": "12 Dec 2026 04:10 PM IST"
   }
 ]
