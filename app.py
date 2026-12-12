@@ -948,7 +948,7 @@ def compute_liquidity_and_swings(ticker, d_swing=10, w_swing=20, m_swing=63):
     liq_low = round(float(bins[high_vol_bins.min()]), 2)
     liq_high = round(float(bins[high_vol_bins.max() + 1]), 2)
     return {"ohlc": ohlc, "swings": swings, "poc": poc_price, "liq_low": liq_low, "liq_high": liq_high}
-
+@st.fragment
 def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, med_ema, slow_ema, lt_sma, row_meta=None, pos_overlay=None):
     from plotly.subplots import make_subplots
 
@@ -1056,12 +1056,13 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         val = round(float(price), 2)
         if force_show or (y_min_bound * 0.985 <= val <= y_max_bound * 1.015):
             raw_lines.append({"price": val, "tag": tag, "color": color, "dash": dash, "width": width})
-
     if show_ohlc and struct_data:
         o = struct_data["ohlc"]
-        add_lvl(o["PDH"], f"PDH (1D) {o['PDH']}", "#22c55e", "dash", 1.3)
-        add_lvl(o["PDL"], f"PDL (1D) {o['PDL']}", "#ef4444", "dash", 1.3)
-        add_lvl(o["PDC"], f"PDC (1D) {o['PDC']}", "#94a3b8", "dot", 1.1)
+        if "PDO" in o:
+            add_lvl(o["PDO"], f"PDO (1D) {o['PDO']}", "#a855f7", "dot", 1.2)
+        add_lvl(o["PDH"], f"PDH (1D) {o['PDH']}", "#16a34a", "dash", 1.4)
+        add_lvl(o["PDL"], f"PDL (1D) {o['PDL']}", "#dc2626", "dash", 1.4)
+        add_lvl(o["PDC"], f"PDC (1D) {o['PDC']}", "#64748b", "dot", 1.2)
 
     if show_liq and struct_data:
         s = struct_data["swings"]
@@ -1135,9 +1136,9 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
     final_y_min = min(all_y) - (0.14 * vis_span)
     final_y_max = max(all_y) + (0.14 * vis_span)
     total_y_range = max(final_y_max - final_y_min, 1.0)
-
-    # Strong vertical repulsion (5.2% chart height gap) + connector lines so zero pills ever collide
-    min_gap = total_y_range * 0.052
+    
+    # Strong vertical repulsion (4.6% chart height gap) with clean visible pills on the right margin
+    min_gap = total_y_range * 0.046
     placed_y = []
     hover_x, hover_y, hover_texts, hover_colors = [], [], [], []
     last_x = plot_df.index[-1]
@@ -1154,36 +1155,29 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
             placed_y.append(disp_y)
 
             is_trade_lvl = any(k in m["tag"] for k in ("ENTRY", "BUY", "SHORT", "SL ", "TGT ", "HOLD"))
-            short_tag = m["tag"] if len(m["tag"]) <= 30 else m["tag"][:27] + "..."
+            short_tag = m["tag"] if len(m["tag"]) <= 32 else m["tag"][:29] + "..."
 
             fig.add_hline(
                 y=y_val,
                 line_dash=m["dash"],
                 line_color=m["color"],
                 line_width=2.2 if is_trade_lvl else m["width"],
-                opacity=0.95 if is_trade_lvl else 0.75,
+                opacity=0.95 if is_trade_lvl else 0.80,
                 row=1,
                 col=1,
             )
             fig.add_annotation(
-                x=1.01,
+                x=1.005,
                 xref="paper",
                 y=disp_y,
                 yref="y1",
-                ax=1.002,
-                ay=y_val,
-                axref="paper",
-                ayref="y1",
                 text=f"<b>{short_tag}</b>" if is_trade_lvl else short_tag,
                 hovertext=f"<b>Exact Level: ₹{y_val}</b><br>{m['tag']}",
-                showarrow=True,
-                arrowhead=0,
-                arrowwidth=1,
-                arrowcolor=m["color"],
+                showarrow=False,
                 xanchor="left",
                 yanchor="middle",
-                font=dict(size=10.5 if is_trade_lvl else 9.5, color="#f8fafc"),
-                bgcolor="#0f172a" if is_trade_lvl else "rgba(30, 41, 59, 0.90)",
+                font=dict(size=10.5 if is_trade_lvl else 9.5, color="#ffffff"),
+                bgcolor="#0f172a" if is_trade_lvl else "rgba(30, 41, 59, 0.92)",
                 bordercolor=m["color"],
                 borderwidth=1.5 if is_trade_lvl else 1,
                 borderpad=3,
@@ -1237,7 +1231,7 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         bargap=0.72,
         hovermode="x unified",
         height=700 if show_rsi else 580,
-        margin=dict(l=60, r=245, t=105, b=40),
+        margin=dict(l=60, r=235, t=105, b=40),
         legend=dict(
             orientation="h",
             yanchor="bottom",
