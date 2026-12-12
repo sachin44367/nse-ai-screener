@@ -1689,11 +1689,7 @@ else:
                         "🔴 Red = All-Clear Short | 🟠 Orange = Wait for Trigger or News Conflict"
                     )
 
-                    st.caption(
-                        f"**Auto-Mode:** `{guard_side}` | Entry: `₹{pick_entry:.2f}` | "
-                        f"SL: `₹{pick_sl:.2f}` | Target: `₹{pick_tgt:.2f}` | Qty: `{pick_qty}`"
-                    )
-
+                    
     tab_guard, tab_coil, tab_idx, tab_scalp, tab_intra, tab_swing, tab_short, tab_long = st.tabs([
         "🛡️ Active Position Guardian",
         "💥 Pre-Breakout Coil",
