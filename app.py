@@ -718,7 +718,6 @@ for ticker in tickers:
                 "R:R": f"1:{rr_mult:.1f}",
                 "Qty (Shares)": suggested_qty,
             })
-
         except Exception:
             continue
     return pd.DataFrame(rows)
