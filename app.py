@@ -716,8 +716,8 @@ for ticker in tickers:
                 "R:R": f"1:{rr_mult:.1f}",                
                 "Qty (Shares)": suggested_qty,
             })
-        except Exception:
-            continue
+    except Exception:
+        continue
     return pd.DataFrame(rows)
 
 def compute_bottom_up_breadth(full_df):
