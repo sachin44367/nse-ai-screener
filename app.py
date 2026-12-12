@@ -2230,11 +2230,7 @@ with u_tab2:
                     combined_df = pd.concat([base_df, pd.DataFrame(extra_rows)], ignore_index=True)
                 else:
                     combined_df = pd.DataFrame(extra_rows)
-
-                    full_df[["Symbol", "Sector", "LTP", "1M Ret %", "6M Ret %", "RSI (14)", f"Daily EMA{slow_ema}", "Daily Vol Ratio"]].rename(columns={f"Daily EMA{slow_ema}": "Daily EMA50"}),
-                    pd.DataFrame(extra_rows)
-                ], ignore_index=True)
-
+                    
                 sort_col = "Daily Vol Ratio" if "Intraday" in radar_horizon else "6M Ret %"
                 top_quant = combined_df.sort_values(by=[sort_col, "1M Ret %"], ascending=[False, False]).head(18)
                 quant_summary = top_quant.to_string(index=False)
