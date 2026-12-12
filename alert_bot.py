@@ -70,6 +70,67 @@ def send_telegram(msg):
     print("Telegram API status:", r.status_code)
 
 
+NIFTY_SNAPSHOT_FILE = "nifty50_snapshot.json"
+
+def compute_adx(high_s, low_s, close_s, period=14):
+    up_move = high_s.diff()
+    down_move = -low_s.diff()
+    plus_dm = up_move.where((up_move > down_move) & (up_move > 0), 0.0)
+    minus_dm = down_move.where((down_move > up_move) & (down_move > 0), 0.0)
+    tr = pd.concat([
+        high_s - low_s,
+        (high_s - close_s.shift()).abs(),
+        (low_s - close_s.shift()).abs(),
+    ], axis=1).max(axis=1)
+    alpha = 1.0 / period
+    atr = tr.ewm(alpha=alpha, adjust=False).mean()
+    plus_di = 100.0 * (plus_dm.ewm(alpha=alpha, adjust=False).mean() / atr)
+    minus_di = 100.0 * (minus_dm.ewm(alpha=alpha, adjust=False).mean() / atr)
+    dx = 100.0 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, np.nan)
+    return dx.ewm(alpha=alpha, adjust=False).mean()
+
+def compute_clv(high_val, low_val, close_val):
+    hl_range = high_val - low_val
+    if hl_range == 0 or pd.isna(hl_range):
+        return 0.0
+    return ((close_val - low_val) - (high_val - close_val)) / hl_range
+
+def check_nifty50_rebalancing():
+    """Fetch official Nifty 50 CSV and return a Telegram alert if constituents changed."""
+    url = "https://niftyindices.com"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Accept": "text/csv,text/plain,*/*",
+    }
+    try:
+        resp = requests.get(url, headers=headers, timeout=8)
+        if resp.status_code != 200 or "Symbol" not in resp.text:
+            return None
+        df_n50 = pd.read_csv(io.StringIO(resp.text))
+        live_list = sorted(list(set(df_n50["Symbol"].dropna().str.strip().str.upper().tolist())))
+        if len(live_list) < 48:
+            return None
+
+        prev_set = set()
+        if os.path.exists(NIFTY_SNAPSHOT_FILE):
+            with open(NIFTY_SNAPSHOT_FILE, "r") as f:
+                prev_set = set(json.load(f))
+
+        with open(NIFTY_SNAPSHOT_FILE, "w") as f:
+            json.dump(live_list, f)
+
+        if prev_set and set(live_list) != prev_set:
+            added = sorted(list(set(live_list) - prev_set))
+            removed = sorted(list(prev_set - set(live_list)))
+            return (
+                f"🚨 *NIFTY 50 REBALANCING ALERT*\n"
+                f"Added: `{', '.join(added) if added else 'None'}`\n"
+                f"Removed: `{', '.join(removed) if removed else 'None'}`"
+            )
+    except Exception:
+        pass
+    return None
+
 def create_nse_session():
     session = requests.Session()
     session.headers.update({
@@ -289,6 +350,10 @@ def run_alert_scan(capital=100000, risk_pct=1.0):
         return
     sent_today = load_sent_state(today_str)
     all_messages = []
+    rebal_msg = check_nifty50_rebalancing()
+    if rebal_msg:
+        all_messages.append(rebal_msg)
+
     active_positions = load_active_positions()
     if active_positions:
         guard_msgs = check_open_positions_guardian(active_positions, sent_today)
@@ -350,76 +415,107 @@ def run_alert_scan(capital=100000, risk_pct=1.0):
             recent_vols = today_df["Volume"].iloc[-11:-1]
             avg_5m_vol = float(recent_vols.mean()) if len(recent_vols) >= 3 else 0
             vol_spike = round(float(today_df["Volume"].iloc[-1]) / avg_5m_vol, 1) if avg_5m_vol > 0 else 1.0
-            sym = ticker.replace(".NS", "")
+            sym = ticker.replace(".NS", "")            adx_14 = round(float(compute_adx(high_d, low_d, close_d, 14).iloc[-1]), 1)
+            if pd.isna(adx_14):
+                adx_14 = 0.0
+            clv = round(
+                float(compute_clv(float(today_df["High"].iloc[-1]), float(today_df["Low"].iloc[-1]), ltp)),
+                2,
+            )
+
+            # Enforce same institutional gate as app.py: reject chop (ADX < 25) and weak closes (|CLV| < 0.40)
+            if adx_14 < 25.0 or abs(clv) < 0.40:
+                continue
+
             if is_nr7 and len(today_df) >= 6:
                 recent_6 = today_df.iloc[-6:]
                 coil_pct = ((float(recent_6["High"].max()) - float(recent_6["Low"].min())) / max(ltp, 1)) * 100
                 if coil_pct <= 0.65 and sent_today.get(f"COIL_{sym}") != "SENT":
-                    candidates.append({
-                        "score": rvol + 1.0,
-                        "sym": sym,
-                        "chg": day_chg_pct,
-                        "text": (
-                            f"💥 *PRE-BREAKOUT COIL (NR7 + Tight Range): {sym}*\n"
-                            f"LTP: ₹{ltp:.2f} | Long Trigger: >₹{max(pdh, orb_high):.2f} | Short Trigger: <₹{min(pdl, orb_low):.2f}"
+                    # Single-directional bias based on VWAP & CLV (no two-sided hedging)
+                    if clv >= 0.40 and ltp >= vwap:
+                        trig = round(max(pdh, orb_high), 2)
+                        c_sl = round(min(vwap, orb_low) * 0.997, 2)
+                        c_tgt = round(trig + (trig - c_sl) * 3.0, 2)
+                        c_qty = max(1, int(max_risk / max(trig - c_sl, 0.5)))
+                        coil_msg = (
+                            f"💥 *ASYMMETRIC COIL LONG (1:3 R:R): {sym}*\n"
+                            f"LTP: ₹{ltp:.2f} | Entry > ₹{trig} | SL: ₹{c_sl} | Target: ₹{c_tgt} | Qty: {c_qty}\n"
+                            f"ADX: {adx_14} | CLV: +{clv} | RVOL: {rvol}x"
                         )
-                    })
-                    sent_today[f"COIL_{sym}"] = "SENT"
+                    elif clv <= -0.40 and ltp < vwap:
+                        trig = round(min(pdl, orb_low), 2)
+                        c_sl = round(max(vwap, orb_high) * 1.003, 2)
+                        c_tgt = round(trig - (c_sl - trig) * 3.0, 2)
+                        c_qty = max(1, int(max_risk / max(c_sl - trig, 0.5)))
+                        coil_msg = (
+                            f"💥 *ASYMMETRIC COIL SHORT (1:3 R:R): {sym}*\n"
+                            f"LTP: ₹{ltp:.2f} | Entry < ₹{trig} | SL: ₹{c_sl} | Target: ₹{c_tgt} | Qty: {c_qty}\n"
+                            f"ADX: {adx_14} | CLV: {clv} | RVOL: {rvol}x"
+                        )
+                    else:
+                        coil_msg = ""
+
+                    if coil_msg:
+                        candidates.append({"score": rvol + (adx_14 / 25.0) + 1.5, "sym": sym, "chg": day_chg_pct, "text": coil_msg})
+                        sent_today[f"COIL_{sym}"] = "SENT"
 
             if atr_pct >= 1.2 and rvol >= 1.15:
                 tier = None
                 msg = ""
-                if ltp > pdh and ltp > vwap and ltp > orb_high and rvol >= 1.3:
+                if ltp > pdh and ltp > vwap and ltp > orb_high and rvol >= 1.3 and clv >= 0.40:
                     tier = "L1"
                     sl = round(max(pdh, vwap) * 0.997, 2)
-                    t1 = round(ltp + (ltp - sl) * 1.5, 2)
-                    qty = int(max_risk / max(ltp - sl, 0.5))
-                    msg = f"🟢 *A+ INTRADAY LONG: {sym}*\nLTP: ₹{ltp:.2f} (+{day_chg_pct:.2f}%) | RVOL: {rvol}x\nSL: ₹{sl} | T1: ₹{t1} | MIS Qty: {qty}"
-                elif ltp > vwap and ltp > orb_high and day_chg_pct >= 1.0:
+                    t1 = round(ltp + (ltp - sl) * 2.5, 2)
+                    qty = max(1, int(max_risk / max(ltp - sl, 0.5)))
+                    msg = f"🟢 *A+ INTRADAY LONG (1:2.5 R:R): {sym}*\nLTP: ₹{ltp:.2f} (+{day_chg_pct:.2f}%) | ADX: {adx_14} | CLV: +{clv} | RVOL: {rvol}x\nSL: ₹{sl} | Target: ₹{t1} | MIS Qty: {qty}"
+                elif ltp > vwap and ltp > orb_high and day_chg_pct >= 1.0 and clv >= 0.40:
                     tier = "L2"
                     sl = round(vwap * 0.996, 2)
-                    t1 = round(ltp + (ltp - sl) * 1.5, 2)
-                    qty = int(max_risk / max(ltp - sl, 0.5))
-                    msg = f"🟢 *TREND LONG: {sym}*\nLTP: ₹{ltp:.2f} (+{day_chg_pct:.2f}%) | RVOL: {rvol}x\nSL: ₹{sl} | T1: ₹{t1} | MIS Qty: {qty}"
-                elif vol_spike >= 2.2 and ltp > vwap and ltp > ema9_5m and day_chg_pct >= 0.7:
+                    t1 = round(ltp + (ltp - sl) * 2.5, 2)
+                    qty = max(1, int(max_risk / max(ltp - sl, 0.5)))
+                    msg = f"🟢 *TREND PULLBACK LONG (1:2.5 R:R): {sym}*\nLTP: ₹{ltp:.2f} (+{day_chg_pct:.2f}%) | ADX: {adx_14} | CLV: +{clv} | RVOL: {rvol}x\nSL: ₹{sl} | Target: ₹{t1} | MIS Qty: {qty}"
+                elif vol_spike >= 2.2 and ltp > vwap and ltp > ema9_5m and day_chg_pct >= 0.7 and clv >= 0.40:
                     tier = "SCALP_L"
                     sl = round(ltp * 0.995, 2)
-                    t1 = round(ltp * 1.008, 2)
-                    qty = int(max_risk / max(ltp * 0.005, 0.5))
-                    msg = f"⚡ *SCALP BUY ({vol_spike}x 5m Vol): {sym}*\nLTP: ₹{ltp:.2f} (+{day_chg_pct:.2f}%) | SL: ₹{sl} | T1: ₹{t1} | MIS Qty: {qty}"
-                elif ltp < pdl and ltp < vwap and ltp < orb_low and rvol >= 1.3:
+                    t1 = round(ltp + (ltp - sl) * 2.0, 2)
+                    qty = max(1, int(max_risk / max(ltp * 0.005, 0.5)))
+                    msg = f"⚡ *SCALP BUY ({vol_spike}x 5m Vol): {sym}*\nLTP: ₹{ltp:.2f} (+{day_chg_pct:.2f}%) | ADX: {adx_14} | CLV: +{clv}\nSL: ₹{sl} | Target: ₹{t1} | MIS Qty: {qty}"
+                elif ltp < pdl and ltp < vwap and ltp < orb_low and rvol >= 1.3 and clv <= -0.40:
                     tier = "S1"
                     sl = round(min(pdl, vwap) * 1.003, 2)
-                    t1 = round(ltp - (sl - ltp) * 1.5, 2)
-                    qty = int(max_risk / max(sl - ltp, 0.5))
-                    msg = f"🔴 *A+ INTRADAY SHORT: {sym}*\nLTP: ₹{ltp:.2f} ({day_chg_pct:.2f}%) | RVOL: {rvol}x\nSL: ₹{sl} | T1: ₹{t1} | MIS Qty: {qty}"
-                elif ltp < vwap and ltp < orb_low and day_chg_pct <= -1.0:
+                    t1 = round(ltp - (sl - ltp) * 2.5, 2)
+                    qty = max(1, int(max_risk / max(sl - ltp, 0.5)))
+                    msg = f"🔴 *A+ INTRADAY SHORT (1:2.5 R:R): {sym}*\nLTP: ₹{ltp:.2f} ({day_chg_pct:.2f}%) | ADX: {adx_14} | CLV: {clv} | RVOL: {rvol}x\nSL: ₹{sl} | Target: ₹{t1} | MIS Qty: {qty}"
+                elif ltp < vwap and ltp < orb_low and day_chg_pct <= -1.0 and clv <= -0.40:
                     tier = "S2"
                     sl = round(vwap * 1.004, 2)
-                    t1 = round(ltp - (sl - ltp) * 1.5, 2)
-                    qty = int(max_risk / max(sl - ltp, 0.5))
-                    msg = f"🔴 *TREND SHORT: {sym}*\nLTP: ₹{ltp:.2f} ({day_chg_pct:.2f}%) | RVOL: {rvol}x\nSL: ₹{sl} | T1: ₹{t1} | MIS Qty: {qty}"
-                elif vol_spike >= 2.2 and ltp < vwap and ltp < ema9_5m and day_chg_pct <= -0.7:
+                    t1 = round(ltp - (sl - ltp) * 2.5, 2)
+                    qty = max(1, int(max_risk / max(sl - ltp, 0.5)))
+                    msg = f"🔴 *TREND PULLBACK SHORT (1:2.5 R:R): {sym}*\nLTP: ₹{ltp:.2f} ({day_chg_pct:.2f}%) | ADX: {adx_14} | CLV: {clv} | RVOL: {rvol}x\nSL: ₹{sl} | Target: ₹{t1} | MIS Qty: {qty}"
+                elif vol_spike >= 2.2 and ltp < vwap and ltp < ema9_5m and day_chg_pct <= -0.7 and clv <= -0.40:
                     tier = "SCALP_S"
                     sl = round(ltp * 1.005, 2)
-                    t1 = round(ltp * 0.992, 2)
-                    qty = int(max_risk / max(ltp * 0.005, 0.5))
-                    msg = f"⚡ *SCALP SELL ({vol_spike}x 5m Vol): {sym}*\nLTP: ₹{ltp:.2f} ({day_chg_pct:.2f}%) | SL: ₹{sl} | T1: ₹{t1} | MIS Qty: {qty}"
+                    t1 = round(ltp - (sl - ltp) * 2.0, 2)
+                    qty = max(1, int(max_risk / max(ltp * 0.005, 0.5)))
+                    msg = f"⚡ *SCALP SELL ({vol_spike}x 5m Vol): {sym}*\nLTP: ₹{ltp:.2f} ({day_chg_pct:.2f}%) | ADX: {adx_14} | CLV: {clv}\nSL: ₹{sl} | Target: ₹{t1} | MIS Qty: {qty}"
+
                 if tier and sent_today.get(sym) != tier and sent_today.get(sym) not in ("L1", "S1"):
-                    candidates.append({"score": rvol, "sym": sym, "chg": day_chg_pct, "text": msg})
+                    candidates.append({"score": rvol + (adx_14 / 25.0), "sym": sym, "chg": day_chg_pct, "text": msg})
                     sent_today[sym] = tier
-            if is_eod_window and ltp > ema_20 > ema_50 and ltp >= high_10d * 0.995 and d_vol_ratio >= 1.3:
+
+            if is_eod_window and ltp > ema_20 > ema_50 and ltp >= high_10d * 0.995 and d_vol_ratio >= 1.3 and clv >= 0.40:
                 if sent_today.get(f"SWING_{sym}") != "DONE":
                     sw_sl = round(ltp - 1.5 * atr_14, 2)
-                    sw_t1 = round(ltp + 3.0 * atr_14, 2)
-                    sw_qty = int(max_risk / max(1.5 * atr_14, 1.0))
+                    sw_t1 = round(ltp + 3.75 * atr_14, 2)
+                    sw_qty = max(1, int(max_risk / max(1.5 * atr_14, 1.0)))
                     candidates.append({
-                        "score": d_vol_ratio,
+                        "score": d_vol_ratio + (adx_14 / 25.0),
                         "sym": sym,
                         "chg": day_chg_pct,
-                        "text": f"🌊 *SWING CALL (3–15D): {sym}*\nCMP: ₹{ltp:.2f} | Vol: {d_vol_ratio}x | SL: ₹{sw_sl} | Target: ₹{sw_t1} | CNC Qty: {sw_qty}"
+                        "text": f"🌊 *SWING CALL (3–15D, 1:2.5 R:R): {sym}*\nCMP: ₹{ltp:.2f} | ADX: {adx_14} | CLV: +{clv} | Vol: {d_vol_ratio}x\nSL: ₹{sw_sl} | Target: ₹{sw_t1} | CNC Qty: {sw_qty}"
                     })
                     sent_today[f"SWING_{sym}"] = "DONE"
+
         except Exception:
             continue
     candidates.sort(key=lambda x: x["score"], reverse=True)
