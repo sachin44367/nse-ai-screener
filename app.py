@@ -1089,19 +1089,20 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
     if show_st and "SUPERTREND" in plot_df:
         fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["SUPERTREND"], mode="lines", line=dict(color="#eab308", width=1.8), name="Supertrend"), row=1, col=1)
 
-    vis_low = float(plot_df["Low"].min())
+        vis_low = float(plot_df["Low"].min())
     vis_high = float(plot_df["High"].max())
-    vis_span = max(vis_high - vis_low, vis_high * 0.008)
-    y_min_bound = vis_low - (0.35 * vis_span)
-    y_max_bound = vis_high + (0.35 * vis_span)
+    vis_span = max(vis_high - vis_low, vis_high * 0.006)
+    y_min_bound = vis_low - (0.65 * vis_span)
+    y_max_bound = vis_high + (0.65 * vis_span)
 
     raw_lines = []
+    macro_notes = []
 
     def add_lvl(price, tag, color, dash, width=1.3, force_show=False, is_action=False):
         if price is None or pd.isna(price):
             return
         val = round(float(price), 2)
-        if force_show or (y_min_bound * 0.985 <= val <= y_max_bound * 1.015):
+        if is_action or force_show or (y_min_bound <= val <= y_max_bound):
             raw_lines.append({
                 "price": val,
                 "tag": tag,
@@ -1110,63 +1111,62 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
                 "width": width,
                 "is_action": is_action,
             })
+        else:
+            macro_notes.append(f"{tag}")
 
     if show_ohlc and struct_data:
         o = struct_data["ohlc"]
         if "PDO" in o:
             add_lvl(o["PDO"], f"PDO {o['PDO']}", "#a855f7", "dot", 1.2)
-        add_lvl(o["PDH"], f"PDH {o['PDH']}", "#16a34a", "dash", 1.3, force_show=True)
-        add_lvl(o["PDL"], f"PDL {o['PDL']}", "#dc2626", "dash", 1.3, force_show=True)
+        add_lvl(o["PDH"], f"PDH {o['PDH']}", "#16a34a", "dash", 1.3)
+        add_lvl(o["PDL"], f"PDL {o['PDL']}", "#dc2626", "dash", 1.3)
         add_lvl(o["PDC"], f"PDC {o['PDC']}", "#64748b", "dot", 1.2)
 
-        if show_liq and struct_data:
-            s = struct_data["swings"]
-
-            # 1. Overhead Supply (Resistance) Liquidity Zone — Shaded Red Band
-            sz = struct_data.get("supply_zone")
-            if sz:
+    if show_liq and struct_data:
+        s = struct_data["swings"]
+        sz = struct_data.get("supply_zone")
+        if sz:
+            if sz["hi"] >= y_min_bound and sz["lo"] <= y_max_bound:
                 fig.add_hrect(
-                y0=sz["lo"],
-                y1=sz["hi"],
-                fillcolor="rgba(239, 68, 68, 0.12)",
-                line_width=0,
-                row=1,
-                col=1,
+                    y0=max(sz["lo"], y_min_bound),
+                    y1=min(sz["hi"], y_max_bound),
+                    fillcolor="rgba(239, 68, 68, 0.12)",
+                    line_width=0,
+                    row=1,
+                    col=1,
                 )
-                add_lvl(sz["poc"], f"Supply Liq (Res) {sz['poc']}", "#dc2626", "dashdot", 1.4, force_show=True)
+            add_lvl(sz["poc"], f"Supply Liq (Res) {sz['poc']}", "#dc2626", "dashdot", 1.4)
 
-            # 2. Underfoot Demand (Support) Liquidity Zone — Shaded Green Band
-            dz = struct_data.get("demand_zone")
-            if dz:
+        dz = struct_data.get("demand_zone")
+        if dz:
+            if dz["hi"] >= y_min_bound and dz["lo"] <= y_max_bound:
                 fig.add_hrect(
-                y0=dz["lo"],
-                y1=dz["hi"],
-                fillcolor="rgba(34, 197, 94, 0.12)",
-                line_width=0,
-                row=1,
-                col=1,
+                    y0=max(dz["lo"], y_min_bound),
+                    y1=min(dz["hi"], y_max_bound),
+                    fillcolor="rgba(34, 197, 94, 0.12)",
+                    line_width=0,
+                    row=1,
+                    col=1,
                 )
-                add_lvl(dz["poc"], f"Demand Liq (Sup) {dz['poc']}", "#16a34a", "dashdot", 1.4, force_show=True)
+            add_lvl(dz["poc"], f"Demand Liq (Sup) {dz['poc']}", "#16a34a", "dashdot", 1.4)
 
-            # 3. Short-Term & Long-Term Support / Resistance + Custom Swings
-            sr = struct_data.get("sr_levels", {})
-            add_lvl(s["D_SH"], f"{int(d_swing)}D-Hi {s['D_SH']}", "#15803d", "dot", 1.2, force_show=True)
-            add_lvl(s["D_SL"], f"{int(d_swing)}D-Lo {s['D_SL']}", "#b91c1c", "dot", 1.2, force_show=True)
-            add_lvl(s["W_SH"], f"ST-Res ({int(w_swing)}D) {s['W_SH']}", "#ea580c", "dash", 1.3, force_show=True)
-            add_lvl(s["W_SL"], f"ST-Sup ({int(w_swing)}D) {s['W_SL']}", "#0d9488", "dash", 1.3, force_show=True)
-            add_lvl(s["M_SH"], f"LT-Res ({int(m_swing)}D) {s['M_SH']}", "#991b1b", "solid", 1.4, force_show=True)
-            add_lvl(s["M_SL"], f"LT-Sup ({int(m_swing)}D) {s['M_SL']}", "#065f46", "solid", 1.4, force_show=True)
-            if sr.get("EMA50"):
-                add_lvl(sr["EMA50"], f"EMA50 (ST S/R) {sr['EMA50']}", "#6366f1", "dot", 1.2)
-            if sr.get("SMA200"):
-                add_lvl(sr["SMA200"], f"SMA200 (LT S/R) {sr['SMA200']}", "#4f46e5", "dash", 1.3)
+        sr = struct_data.get("sr_levels", {})
+        add_lvl(s["D_SH"], f"{int(d_swing)}D-Hi {s['D_SH']}", "#15803d", "dot", 1.2)
+        add_lvl(s["D_SL"], f"{int(d_swing)}D-Lo {s['D_SL']}", "#b91c1c", "dot", 1.2)
+        add_lvl(s["W_SH"], f"ST-Res ({int(w_swing)}D) {s['W_SH']}", "#ea580c", "dash", 1.3)
+        add_lvl(s["W_SL"], f"ST-Sup ({int(w_swing)}D) {s['W_SL']}", "#0d9488", "dash", 1.3)
+        add_lvl(s["M_SH"], f"LT-Res ({int(m_swing)}D) {s['M_SH']}", "#991b1b", "solid", 1.4)
+        add_lvl(s["M_SL"], f"LT-Sup ({int(m_swing)}D) {s['M_SL']}", "#065f46", "solid", 1.4)
+        if sr.get("EMA50"):
+            add_lvl(sr["EMA50"], f"EMA50 (ST) {sr['EMA50']}", "#6366f1", "dot", 1.2)
+        if sr.get("SMA200"):
+            add_lvl(sr["SMA200"], f"SMA200 (LT) {sr['SMA200']}", "#4f46e5", "dash", 1.3)
 
-            # 4. 52-Week & All-Time High / Low
-            ex = struct_data.get("extremes", {})
-            add_lvl(ex.get("ATH"), f"ATH {ex.get('ATH')}", "#9333ea", "solid", 1.5, force_show=True)
-            add_lvl(ex.get("W52_H"), f"52W-Hi {ex.get('W52_H')}", "#2563eb", "dash", 1.4, force_show=True)
-            add_lvl(ex.get("W52_L"), f"52W-Lo {ex.get('W52_L')}", "#e11d48", "dash", 1.4)
-            add_lvl(ex.get("ATL"), f"ATL {ex.get('ATL')}", "#881337", "dot", 1.3)
+        ex = struct_data.get("extremes", {})
+        add_lvl(ex.get("ATH"), f"ATH {ex.get('ATH')}", "#9333ea", "solid", 1.5)
+        add_lvl(ex.get("W52_H"), f"52W-Hi {ex.get('W52_H')}", "#2563eb", "dash", 1.4)
+        add_lvl(ex.get("W52_L"), f"52W-Lo {ex.get('W52_L')}", "#e11d48", "dash", 1.4)
+        add_lvl(ex.get("ATL"), f"ATL {ex.get('ATL')}", "#881337", "dot", 1.3)
 
     if pos_overlay:
         side_str = str(pos_overlay.get("Side", "LONG")).upper()
@@ -1225,35 +1225,37 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
             merged
             and not item["is_action"]
             and not merged[-1]["is_action"]
-            and abs(merged[-1]["price"] - item["price"]) / max(item["price"], 1) < 0.0025
+            and abs(merged[-1]["price"] - item["price"]) / max(item["price"], 1) < 0.002
         ):
             if item["tag"] not in merged[-1]["tag"]:
                 merged[-1]["tag"] += f" | {item['tag']}"
         else:
             merged.append(item)
 
-    all_y = [vis_low, vis_high] + [m["price"] for m in merged if m["price"] is not None and np.isfinite(float(m["price"]))]
-    final_y_min = min(all_y) - (0.08 * vis_span)
-    final_y_max = max(all_y) + (0.08 * vis_span)
+    action_prices = [m["price"] for m in merged if m["is_action"] and np.isfinite(float(m["price"]))]
+    core_y = [vis_low, vis_high] + action_prices
+    final_y_min = min(core_y) - (0.14 * vis_span)
+    final_y_max = max(core_y) + (0.14 * vis_span)
     total_y_range = max(final_y_max - final_y_min, 1.0)
 
-    min_gap = total_y_range * 0.044
-    placed_y = []
-    last_x = plot_df.index[-1]
+    min_gap = total_y_range * 0.048
+    disp_positions = [float(m["price"]) for m in merged]
+    for _ in range(4):
+        for idx_p in range(1, len(disp_positions)):
+            if disp_positions[idx_p - 1] - disp_positions[idx_p] < min_gap:
+                disp_positions[idx_p] = disp_positions[idx_p - 1] - min_gap
+        if disp_positions and disp_positions[-1] < final_y_min + (0.02 * total_y_range):
+            shift_up = (final_y_min + (0.02 * total_y_range)) - disp_positions[-1]
+            disp_positions = [p + shift_up for p in disp_positions]
 
-    for m in merged:
+    last_x = plot_df.index[-1]
+    for m, disp_y in zip(merged, disp_positions):
         try:
             y_val = float(m["price"])
             if not np.isfinite(y_val):
                 continue
-            disp_y = y_val
-            for prev_y in placed_y:
-                if abs(prev_y - disp_y) < min_gap:
-                    disp_y = prev_y - min_gap
-            placed_y.append(disp_y)
-
             is_act = m["is_action"]
-            short_tag = m["tag"] if len(m["tag"]) <= 48 else m["tag"][:45] + "..."
+            short_tag = m["tag"] if len(m["tag"]) <= 44 else m["tag"][:41] + "..."
 
             fig.add_hline(
                 y=y_val,
@@ -1281,7 +1283,8 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
             fig.add_annotation(
                 x=1.006,
                 xref="paper",
-                y=disp_y,
+
+                                y=disp_y,
                 yref="y1",
                 text=short_tag,
                 hovertext=f"Exact Level: ₹{y_val} — {m['tag']}",
@@ -1329,10 +1332,10 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         title=dict(text=f"{label_name} — {level_horizon} ({zoom_window})", y=0.985, x=0.01, font=dict(size=15)),
         xaxis_rangeslider_visible=False,
         xaxis2_rangeslider_visible=False,
-        bargap=0.72,
+        bargap=0.45,
         hovermode="x unified",
         height=720 if show_rsi else 600,
-        margin=dict(l=60, r=290, t=105, b=40),
+        margin=dict(l=60, r=285, t=105, b=40),
         legend=dict(
             orientation="h",
             yanchor="bottom",
@@ -1345,8 +1348,8 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         ),
     )
     st.plotly_chart(fig, width="stretch")
-
-
+    if macro_notes:
+        st.caption(f"📐 **Higher-Timeframe Macro Levels (Outside Current Zoom):** {' • '.join(macro_notes)}")
 
 def fetch_stock_news(symbol, max_items=3):
     try:
