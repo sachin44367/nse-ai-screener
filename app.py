@@ -1020,6 +1020,26 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
     w_swing = z3.number_input("Med Swing (Days)", min_value=10, max_value=60, value=20, step=5, key=f"wsw_{label_name}_{timeframe_mode}")
     m_swing = z4.number_input("Major Swing (Days)", min_value=30, max_value=250, value=63, step=7, key=f"msw_{label_name}_{timeframe_mode}")
 
+    layer_choices = [
+        "🎯 Buy/Sell/SL/TGT",
+        "📊 Supply/Demand Liq",
+        "📐 ST & LT S/R",
+        "⛰️ Custom Swings",
+        "🏆 52W & ATH/ATL",
+    ]
+    selected_layers = st.pills(
+        "Plot Overlays on Chart (Click to Add/Remove):",
+        options=layer_choices,
+        default=["🎯 Buy/Sell/SL/TGT", "📊 Supply/Demand Liq", "📐 ST & LT S/R"],
+        selection_mode="multi",
+        key=f"layers_{label_name}_{timeframe_mode}",
+    ) or list()
+    scale_to_candles_only = st.checkbox(
+        "🕯️ Crisp Candle Zoom (Fit Y-Axis Strictly to Candles — Ignore Far SL/TGT/Macro)",
+        value=(timeframe_mode == "Intraday (Custom Tick)"),
+        key=f"fit_c_{label_name}_{timeframe_mode}",
+    )
+
     struct_data = compute_liquidity_and_swings(ticker, int(d_swing), int(w_swing), int(m_swing))
 
     if timeframe_mode == "Intraday (Custom Tick)":
@@ -1089,20 +1109,20 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
     if show_st and "SUPERTREND" in plot_df:
         fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["SUPERTREND"], mode="lines", line=dict(color="#eab308", width=1.8), name="Supertrend"), row=1, col=1)
 
-        vis_low = float(plot_df["Low"].min())
+    vis_low = float(plot_df["Low"].min())
     vis_high = float(plot_df["High"].max())
-    vis_span = max(vis_high - vis_low, vis_high * 0.006)
-    y_min_bound = vis_low - (0.65 * vis_span)
-    y_max_bound = vis_high + (0.65 * vis_span)
+    vis_span = max(vis_high - vis_low, vis_high * 0.004)
+    y_min_bound = vis_low - (0.50 * vis_span)
+    y_max_bound = vis_high + (0.50 * vis_span)
 
-    raw_lines = []
-    macro_notes = []
+    raw_lines = list()
+    macro_notes = list()
 
     def add_lvl(price, tag, color, dash, width=1.3, force_show=False, is_action=False):
         if price is None or pd.isna(price):
             return
         val = round(float(price), 2)
-        if is_action or force_show or (y_min_bound <= val <= y_max_bound):
+        if force_show or (y_min_bound <= val <= y_max_bound):
             raw_lines.append({
                 "price": val,
                 "tag": tag,
@@ -1122,104 +1142,99 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         add_lvl(o["PDL"], f"PDL {o['PDL']}", "#dc2626", "dash", 1.3)
         add_lvl(o["PDC"], f"PDC {o['PDC']}", "#64748b", "dot", 1.2)
 
-    if show_liq and struct_data:
+    if struct_data:
         s = struct_data["swings"]
-        sz = struct_data.get("supply_zone")
-        if sz:
-            if sz["hi"] >= y_min_bound and sz["lo"] <= y_max_bound:
-                fig.add_hrect(
-                    y0=max(sz["lo"], y_min_bound),
-                    y1=min(sz["hi"], y_max_bound),
-                    fillcolor="rgba(239, 68, 68, 0.12)",
-                    line_width=0,
-                    row=1,
-                    col=1,
-                )
-            add_lvl(sz["poc"], f"Supply Liq (Res) {sz['poc']}", "#dc2626", "dashdot", 1.4)
+        if "📊 Supply/Demand Liq" in selected_layers:
+            sz = struct_data.get("supply_zone")
+            if sz:
+                if sz["hi"] >= y_min_bound and sz["lo"] <= y_max_bound:
+                    fig.add_hrect(y0=max(sz["lo"], y_min_bound), y1=min(sz["hi"], y_max_bound), fillcolor="rgba(239, 68, 68, 0.12)", line_width=0, row=1, col=1)
+                add_lvl(sz["poc"], f"Supply Liq (Res) {sz['poc']}", "#dc2626", "dashdot", 1.4, force_show=True)
+            dz = struct_data.get("demand_zone")
+            if dz:
+                if dz["hi"] >= y_min_bound and dz["lo"] <= y_max_bound:
+                    fig.add_hrect(y0=max(dz["lo"], y_min_bound), y1=min(dz["hi"], y_max_bound), fillcolor="rgba(34, 197, 94, 0.12)", line_width=0, row=1, col=1)
+                add_lvl(dz["poc"], f"Demand Liq (Sup) {dz['poc']}", "#16a34a", "dashdot", 1.4, force_show=True)
 
-        dz = struct_data.get("demand_zone")
-        if dz:
-            if dz["hi"] >= y_min_bound and dz["lo"] <= y_max_bound:
-                fig.add_hrect(
-                    y0=max(dz["lo"], y_min_bound),
-                    y1=min(dz["hi"], y_max_bound),
-                    fillcolor="rgba(34, 197, 94, 0.12)",
-                    line_width=0,
-                    row=1,
-                    col=1,
-                )
-            add_lvl(dz["poc"], f"Demand Liq (Sup) {dz['poc']}", "#16a34a", "dashdot", 1.4)
+        if "📐 ST & LT S/R" in selected_layers:
+            sr = struct_data.get("sr_levels", {})
+            add_lvl(s["W_SH"], f"ST-Res ({int(w_swing)}D) {s['W_SH']}", "#ea580c", "dash", 1.3, force_show=True)
+            add_lvl(s["W_SL"], f"ST-Sup ({int(w_swing)}D) {s['W_SL']}", "#0d9488", "dash", 1.3, force_show=True)
+            add_lvl(s["M_SH"], f"LT-Res ({int(m_swing)}D) {s['M_SH']}", "#991b1b", "solid", 1.4, force_show=True)
+            add_lvl(s["M_SL"], f"LT-Sup ({int(m_swing)}D) {s['M_SL']}", "#065f46", "solid", 1.4, force_show=True)
+            if sr.get("EMA50"):
+                add_lvl(sr["EMA50"], f"EMA50 (ST) {sr['EMA50']}", "#6366f1", "dot", 1.2)
+            if sr.get("SMA200"):
+                add_lvl(sr["SMA200"], f"SMA200 (LT) {sr['SMA200']}", "#4f46e5", "dash", 1.3)
 
-        sr = struct_data.get("sr_levels", {})
-        add_lvl(s["D_SH"], f"{int(d_swing)}D-Hi {s['D_SH']}", "#15803d", "dot", 1.2)
-        add_lvl(s["D_SL"], f"{int(d_swing)}D-Lo {s['D_SL']}", "#b91c1c", "dot", 1.2)
-        add_lvl(s["W_SH"], f"ST-Res ({int(w_swing)}D) {s['W_SH']}", "#ea580c", "dash", 1.3)
-        add_lvl(s["W_SL"], f"ST-Sup ({int(w_swing)}D) {s['W_SL']}", "#0d9488", "dash", 1.3)
-        add_lvl(s["M_SH"], f"LT-Res ({int(m_swing)}D) {s['M_SH']}", "#991b1b", "solid", 1.4)
-        add_lvl(s["M_SL"], f"LT-Sup ({int(m_swing)}D) {s['M_SL']}", "#065f46", "solid", 1.4)
-        if sr.get("EMA50"):
-            add_lvl(sr["EMA50"], f"EMA50 (ST) {sr['EMA50']}", "#6366f1", "dot", 1.2)
-        if sr.get("SMA200"):
-            add_lvl(sr["SMA200"], f"SMA200 (LT) {sr['SMA200']}", "#4f46e5", "dash", 1.3)
+        if "⛰️ Custom Swings" in selected_layers:
+            add_lvl(s["D_SH"], f"{int(d_swing)}D-Hi {s['D_SH']}", "#15803d", "dot", 1.2, force_show=True)
+            add_lvl(s["D_SL"], f"{int(d_swing)}D-Lo {s['D_SL']}", "#b91c1c", "dot", 1.2, force_show=True)
+            add_lvl(s["W_SH"], f"{int(w_swing)}D-Hi {s['W_SH']}", "#16a34a", "dash", 1.2, force_show=True)
+            add_lvl(s["W_SL"], f"{int(w_swing)}D-Lo {s['W_SL']}", "#dc2626", "dash", 1.2, force_show=True)
+            add_lvl(s["M_SH"], f"{int(m_swing)}D-Hi {s['M_SH']}", "#166534", "solid", 1.3, force_show=True)
+            add_lvl(s["M_SL"], f"{int(m_swing)}D-Lo {s['M_SL']}", "#991b1b", "solid", 1.3, force_show=True)
 
-        ex = struct_data.get("extremes", {})
-        add_lvl(ex.get("ATH"), f"ATH {ex.get('ATH')}", "#9333ea", "solid", 1.5)
-        add_lvl(ex.get("W52_H"), f"52W-Hi {ex.get('W52_H')}", "#2563eb", "dash", 1.4)
-        add_lvl(ex.get("W52_L"), f"52W-Lo {ex.get('W52_L')}", "#e11d48", "dash", 1.4)
-        add_lvl(ex.get("ATL"), f"ATL {ex.get('ATL')}", "#881337", "dot", 1.3)
+        if "🏆 52W & ATH/ATL" in selected_layers:
+            ex = struct_data.get("extremes", {})
+            add_lvl(ex.get("ATH"), f"ATH {ex.get('ATH')}", "#9333ea", "solid", 1.5, force_show=True)
+            add_lvl(ex.get("W52_H"), f"52W-Hi {ex.get('W52_H')}", "#2563eb", "dash", 1.4, force_show=True)
+            add_lvl(ex.get("W52_L"), f"52W-Lo {ex.get('W52_L')}", "#e11d48", "dash", 1.4, force_show=True)
+            add_lvl(ex.get("ATL"), f"ATL {ex.get('ATL')}", "#881337", "dot", 1.3)
 
-    if pos_overlay:
-        side_str = str(pos_overlay.get("Side", "LONG")).upper()
-        is_short_pos = "SHORT" in side_str
-        e_arrow = "▼ SELL ENTRY" if is_short_pos else "▲ BUY ENTRY"
-        e_col = "#ea580c" if is_short_pos else "#16a34a"
-        add_lvl(pos_overlay["Entry"], f"{e_arrow} ₹{pos_overlay['Entry']}", e_col, "solid", 2.4, force_show=True, is_action=True)
-        add_lvl(pos_overlay["Smart Trailing SL"], f"🛑 SL ₹{pos_overlay['Smart Trailing SL']}", "#dc2626", "dash", 2.4, force_show=True, is_action=True)
-        add_lvl(pos_overlay["Revised Target"], f"🎯 TGT ₹{pos_overlay['Revised Target']}", "#0284c7", "dot", 2.4, force_show=True, is_action=True)
-    elif row_meta is not None:
-        ltp = float(row_meta.get("LTP", plot_df["Close"].iloc[-1]))
-        atr_rs = float(row_meta.get("ATR Rs", ltp * 0.015))
-        side_meta = str(row_meta.get("Side", "LONG" if float(row_meta.get("CLV", 0)) >= 0 else "SHORT")).upper()
-        is_bull = (side_meta == "LONG")
+    if "🎯 Buy/Sell/SL/TGT" in selected_layers:
+        if pos_overlay:
+            side_str = str(pos_overlay.get("Side", "LONG")).upper()
+            is_short_pos = "SHORT" in side_str
+            e_arrow = "▼ SELL ENTRY" if is_short_pos else "▲ BUY ENTRY"
+            e_col = "#ea580c" if is_short_pos else "#16a34a"
+            add_lvl(pos_overlay["Entry"], f"{e_arrow} ₹{pos_overlay['Entry']}", e_col, "solid", 2.4, force_show=True, is_action=True)
+            add_lvl(pos_overlay["Smart Trailing SL"], f"🛑 SL ₹{pos_overlay['Smart Trailing SL']}", "#dc2626", "dash", 2.4, force_show=True, is_action=True)
+            add_lvl(pos_overlay["Revised Target"], f"🎯 TGT ₹{pos_overlay['Revised Target']}", "#0284c7", "dot", 2.4, force_show=True, is_action=True)
+        elif row_meta is not None:
+            ltp = float(row_meta.get("LTP", plot_df["Close"].iloc[-1]))
+            atr_rs = float(row_meta.get("ATR Rs", ltp * 0.015))
+            side_meta = str(row_meta.get("Side", "LONG" if float(row_meta.get("CLV", 0)) >= 0 else "SHORT")).upper()
+            is_bull = (side_meta == "LONG")
 
-        if level_horizon == "Screener Aligned" and "Entry Price" in row_meta and "Stop Loss" in row_meta and "Target Price" in row_meta:
-            b_p = round(float(row_meta["Entry Price"]), 2)
-            s_p = round(float(row_meta["Stop Loss"]), 2)
-            t_p = round(float(row_meta["Target Price"]), 2)
-            rr_lbl = str(row_meta.get("R:R", ""))
-            e_arrow = "▲ BUY TRIGGER" if is_bull else "▼ SELL TRIGGER"
-            e_col = "#16a34a" if is_bull else "#ea580c"
-            add_lvl(b_p, f"{e_arrow} ₹{b_p}", e_col, "solid", 2.4, force_show=True, is_action=True)
-            add_lvl(s_p, f"🛑 SL ₹{s_p}", "#dc2626", "dash", 2.4, force_show=True, is_action=True)
-            add_lvl(t_p, f"🎯 TGT ({rr_lbl}) ₹{t_p}", "#0284c7", "dot", 2.4, force_show=True, is_action=True)
-        else:
-            if level_horizon == "Scalping":
-                b_p, s_p, t_p = round(ltp, 2), round(ltp * (0.995 if is_bull else 1.005), 2), round(ltp * (1.008 if is_bull else 0.992), 2)
-            elif level_horizon == "Intraday":
-                b_p = round(float(row_meta.get("Entry Price", ltp)), 2)
-                s_p = round(float(row_meta.get("Stop Loss", row_meta.get("Suggested SL", ltp * 0.995))), 2)
-                t_p = round(float(row_meta.get("Target Price", ltp + (1.5 * atr_rs if is_bull else -1.5 * atr_rs))), 2)
-            elif level_horizon == "Swing (3-15D)":
-                b_p = round(float(row_meta.get(f"Daily EMA{med_ema}", ltp)), 2)
-                s_p = round(b_p - (1.5 * atr_rs if is_bull else -1.5 * atr_rs), 2)
-                t_p = round(b_p + (3.75 * atr_rs if is_bull else -3.75 * atr_rs), 2)
-            elif level_horizon == "Short-Term (2-8W)":
-                b_p = round(float(row_meta.get("52W High", ltp)) * 0.98, 2)
-                s_p = round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)) * 0.98, 2)
-                t_p = round(b_p * 1.12, 2)
+            if level_horizon == "Screener Aligned" and "Entry Price" in row_meta and "Stop Loss" in row_meta and "Target Price" in row_meta:
+                b_p = round(float(row_meta["Entry Price"]), 2)
+                s_p = round(float(row_meta["Stop Loss"]), 2)
+                t_p = round(float(row_meta["Target Price"]), 2)
+                rr_lbl = str(row_meta.get("R:R", ""))
+                e_arrow = "▲ BUY TRIGGER" if is_bull else "▼ SELL TRIGGER"
+                e_col = "#16a34a" if is_bull else "#ea580c"
+                add_lvl(b_p, f"{e_arrow} ₹{b_p}", e_col, "solid", 2.4, force_show=True, is_action=True)
+                add_lvl(s_p, f"🛑 SL ₹{s_p}", "#dc2626", "dash", 2.4, force_show=True, is_action=True)
+                add_lvl(t_p, f"🎯 TGT ({rr_lbl}) ₹{t_p}", "#0284c7", "dot", 2.4, force_show=True, is_action=True)
             else:
-                b_p = round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)), 2)
-                s_p = round(float(row_meta.get(f"Daily SMA{lt_sma}", ltp)) * 0.97, 2)
-                t_p = round(b_p * 1.25, 2)
+                if level_horizon == "Scalping":
+                    b_p, s_p, t_p = round(ltp, 2), round(ltp * (0.995 if is_bull else 1.005), 2), round(ltp * (1.008 if is_bull else 0.992), 2)
+                elif level_horizon == "Intraday":
+                    b_p = round(float(row_meta.get("Entry Price", ltp)), 2)
+                    s_p = round(float(row_meta.get("Stop Loss", row_meta.get("Suggested SL", ltp * 0.995))), 2)
+                    t_p = round(float(row_meta.get("Target Price", ltp + (1.5 * atr_rs if is_bull else -1.5 * atr_rs))), 2)
+                elif level_horizon == "Swing (3-15D)":
+                    b_p = round(float(row_meta.get(f"Daily EMA{med_ema}", ltp)), 2)
+                    s_p = round(b_p - (1.5 * atr_rs if is_bull else -1.5 * atr_rs), 2)
+                    t_p = round(b_p + (3.75 * atr_rs if is_bull else -3.75 * atr_rs), 2)
+                elif level_horizon == "Short-Term (2-8W)":
+                    b_p = round(float(row_meta.get("52W High", ltp)) * 0.98, 2)
+                    s_p = round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)) * 0.98, 2)
+                    t_p = round(b_p * 1.12, 2)
+                else:
+                    b_p = round(float(row_meta.get(f"Daily EMA{slow_ema}", ltp)), 2)
+                    s_p = round(float(row_meta.get(f"Daily SMA{lt_sma}", ltp)) * 0.97, 2)
+                    t_p = round(b_p * 1.25, 2)
 
-            e_arrow = "▲ BUY" if is_bull else "▼ SELL"
-            e_col = "#16a34a" if is_bull else "#ea580c"
-            add_lvl(b_p, f"{e_arrow} ₹{b_p}", e_col, "solid", 2.4, force_show=True, is_action=True)
-            add_lvl(s_p, f"🛑 SL ₹{s_p}", "#dc2626", "dash", 2.4, force_show=True, is_action=True)
-            add_lvl(t_p, f"🎯 TGT ₹{t_p}", "#0284c7", "dot", 2.4, force_show=True, is_action=True)
+                e_arrow = "▲ BUY" if is_bull else "▼ SELL"
+                e_col = "#16a34a" if is_bull else "#ea580c"
+                add_lvl(b_p, f"{e_arrow} ₹{b_p}", e_col, "solid", 2.4, force_show=True, is_action=True)
+                add_lvl(s_p, f"🛑 SL ₹{s_p}", "#dc2626", "dash", 2.4, force_show=True, is_action=True)
+                add_lvl(t_p, f"🎯 TGT ₹{t_p}", "#0284c7", "dot", 2.4, force_show=True, is_action=True)
 
     raw_lines.sort(key=lambda x: (x["price"], 1 if x["is_action"] else 0), reverse=True)
-    merged = []
+    merged = list()
     for item in raw_lines:
         if (
             merged
@@ -1232,14 +1247,17 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         else:
             merged.append(item)
 
-    action_prices = [m["price"] for m in merged if m["is_action"] and np.isfinite(float(m["price"]))]
-    core_y = [vis_low, vis_high] + action_prices
-    final_y_min = min(core_y) - (0.14 * vis_span)
-    final_y_max = max(core_y) + (0.14 * vis_span)
+    if scale_to_candles_only:
+        final_y_min = vis_low - (0.10 * vis_span)
+        final_y_max = vis_high + (0.10 * vis_span)
+    else:
+        all_plotted = [vis_low, vis_high] + [m["price"] for m in merged if np.isfinite(float(m["price"]))]
+        final_y_min = min(all_plotted) - (0.08 * vis_span)
+        final_y_max = max(all_plotted) + (0.08 * vis_span)
     total_y_range = max(final_y_max - final_y_min, 1.0)
 
     min_gap = total_y_range * 0.048
-    disp_positions = [float(m["price"]) for m in merged]
+    disp_positions = [min(max(float(m["price"]), final_y_min + 0.02 * total_y_range), final_y_max - 0.02 * total_y_range) for m in merged]
     for _ in range(4):
         for idx_p in range(1, len(disp_positions)):
             if disp_positions[idx_p - 1] - disp_positions[idx_p] < min_gap:
@@ -1284,7 +1302,7 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
                 x=1.006,
                 xref="paper",
 
-                                y=disp_y,
+                y=disp_y,
                 yref="y1",
                 text=short_tag,
                 hovertext=f"Exact Level: ₹{y_val} — {m['tag']}",
