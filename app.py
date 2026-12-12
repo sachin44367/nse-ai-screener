@@ -414,8 +414,28 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
     period_i = get_period_for_interval(interval)
     orb_bars = get_orb_bars_count(interval)
 
-    data_d = yf.download(tickers, period="1y", interval="1d", group_by="ticker", progress=False, threads=True)
-    data_i = yf.download(tickers, period=period_i, interval=interval, group_by="ticker", progress=False, threads=True)
+def _chunked_yf_download(t_list, per, itv, chunk_size=50):
+    frames = []
+    for idx in range(0, len(t_list), chunk_size):
+        batch = t_list[idx : idx + chunk_size]
+        try:
+            part = yf.download(
+                batch,
+                period=per,
+                interval=itv,
+                group_by="ticker",
+                progress=False,
+                threads=True,
+            )
+            if part is not None and not part.empty:
+                frames.append(part)
+        except Exception:
+            pass
+        time.sleep(0.35)
+    return pd.concat(frames, axis=1) if frames else pd.DataFrame()
+
+data_d = _chunked_yf_download(tickers, "1y", "1d")
+data_i = _chunked_yf_download(tickers, period_i, interval)
 
     for ticker in tickers:
         try:
@@ -706,6 +726,20 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
 
 def compute_bottom_up_breadth(full_df):
     if full_df.empty:
+    if not full_df.empty and "Symbol" in full_df.columns:
+      st.session_state["last_good_df"] = full_df.copy()
+      st.session_state["last_good_time"] = get_ist_now().strftime("%I:%M %p IST")
+    elif (
+        "last_good_df" in st.session_state
+        and not st.session_state["last_good_df"].empty    
+    ):
+      full_df = st.session_state["last_good_df"].copy()
+      st.warning(
+          "⚠️ Live Yahoo Finance feed briefly throttled — displaying last"
+          " verified scan from"
+          f" **{st.session_state.get('last_good_time', 'earlier')}**."
+      )
+
         return pd.DataFrame()
     grouped = full_df.groupby("Sector").agg(
         Stocks=("Symbol", "count"),
@@ -1972,7 +2006,14 @@ else:
 
 u1, u2 = st.columns([1, 1])
 with u1:
-        u_sym = st.selectbox("Select Any NSE Stock", full_df["Symbol"].sort_values().tolist(), key="univ_sym")
+default_syms = sorted([t.replace(".NS", "") for t in fno_list])
+avail_syms = (
+    full_df["Symbol"].sort_values().tolist()
+    if (not full_df.empty and "Symbol" in full_df.columns)
+    else default_syms
+)
+u_sym = st.selectbox("Select Any NSE Stock", avail_syms, key="univ_sym")
+        
 with u2:
         u_mode = st.selectbox("Chart Timeframe", ["Intraday (Custom Tick)", "Daily (Custom EMAs & SMA)"], key="univ_mode")
 u_row = full_df[full_df["Symbol"] == u_sym].iloc[0]
