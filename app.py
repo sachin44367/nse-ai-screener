@@ -659,13 +659,19 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
             asym_tag = " + ".join(asym_strategies) if asym_strategies else "Standard"
 
             # --- 2. Automatic Risk-to-Reward & Position Sizing ---
-            if "COILED" in pre_breakout_bias or "WATCH" in intra_setup:
-                entry_price = round(
-                    max(pdh, orb_high) if day_chg_pct >= 0 else min(pdl, orb_low),
-                    2,
-                )
+            if "COILED" in pre_breakout_bias or "WATCH" in intra_setup or tmrw_sig != "NONE":
+                if day_chg_pct >= 0:
+                    entry_price = round(max(ltp, pdh, orb_high), 2)
+                    sl_level = round(min(sl_level, entry_price - (0.75 * atr_14)), 2)
+                else:
+                    entry_price = round(min(ltp, pdl, orb_low), 2)
+                    sl_level = round(max(sl_level, entry_price + (0.75 * atr_14)), 2)
             else:
                 entry_price = round(ltp, 2)
+                if day_chg_pct >= 0 and sl_level >= entry_price:
+                    sl_level = round(entry_price - (0.75 * atr_14), 2)
+                elif day_chg_pct < 0 and sl_level <= entry_price:
+                    sl_level = round(entry_price + (0.75 * atr_14), 2)
 
             risk_per_share = abs(entry_price - sl_level)
             if risk_per_share < (entry_price * 0.002):
@@ -1648,9 +1654,11 @@ else:
 
                     # Auto-detect if entry is immediate (LONG/SHORT) or waiting for trigger (PENDING)
                     is_pending = (
-                        (pick_side == "LONG" and pick_ltp < pick_entry * 0.999)
+                        (not market_open)
+                        or (pick_side == "LONG" and pick_ltp < pick_entry * 0.999)
                         or (pick_side == "SHORT" and pick_ltp > pick_entry * 1.001)
                     )
+
                     guard_side = f"PENDING {pick_side}" if is_pending else pick_side
 
                     g_btn_col, g_info_col = st.columns([2, 3])
