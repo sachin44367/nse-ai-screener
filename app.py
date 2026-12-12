@@ -1121,23 +1121,23 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
             add_lvl(h_p, f"HOLD ₹{h_p}", "#facc15", "dashdot", 1.5, force_show=True)
             add_lvl(s_p, f"SL ₹{s_p}", "#ff4d4d", "dash", 1.8, force_show=True)
             add_lvl(t_p, f"TGT ₹{t_p}", "#38bdf8", "dot", 1.8, force_show=True)
-
-        raw_lines.sort(key=lambda x: x["price"], reverse=True)
+    # Sort ALL lines descending (for both pos_overlay AND row_meta!)
+    raw_lines.sort(key=lambda x: x["price"], reverse=True)
     merged = []
     for item in raw_lines:
-        if merged and abs(merged[-1]["price"] - item["price"]) / max(item["price"], 1) < 0.006:
+        if merged and abs(merged[-1]["price"] - item["price"]) / max(item["price"], 1) < 0.003:
             if item["tag"] not in merged[-1]["tag"]:
                 merged[-1]["tag"] += f" | {item['tag']}"
         else:
             merged.append(item)
 
     all_y = [vis_low, vis_high] + [m["price"] for m in merged if m["price"] is not None and np.isfinite(float(m["price"]))]
-    final_y_min = min(all_y) - (0.12 * vis_span)
-    final_y_max = max(all_y) + (0.12 * vis_span)
+    final_y_min = min(all_y) - (0.14 * vis_span)
+    final_y_max = max(all_y) + (0.14 * vis_span)
     total_y_range = max(final_y_max - final_y_min, 1.0)
 
-    # Vertical repulsion: guarantees at least 3.6% chart height gap between adjacent pills
-    min_gap = total_y_range * 0.036
+    # Strong vertical repulsion (5.2% chart height gap) + connector lines so zero pills ever collide
+    min_gap = total_y_range * 0.052
     placed_y = []
     hover_x, hover_y, hover_texts, hover_colors = [], [], [], []
     last_x = plot_df.index[-1]
@@ -1153,14 +1153,40 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
                     disp_y = prev_y - min_gap
             placed_y.append(disp_y)
 
-            short_tag = m["tag"] if len(m["tag"]) <= 28 else m["tag"][:25] + "..."
-            fig.add_hline(y=y_val, line_dash=m["dash"], line_color=m["color"], line_width=m["width"], row=1, col=1)
+            is_trade_lvl = any(k in m["tag"] for k in ("ENTRY", "BUY", "SHORT", "SL ", "TGT ", "HOLD"))
+            short_tag = m["tag"] if len(m["tag"]) <= 30 else m["tag"][:27] + "..."
+
+            fig.add_hline(
+                y=y_val,
+                line_dash=m["dash"],
+                line_color=m["color"],
+                line_width=2.2 if is_trade_lvl else m["width"],
+                opacity=0.95 if is_trade_lvl else 0.75,
+                row=1,
+                col=1,
+            )
             fig.add_annotation(
-                x=1.005, xref="paper", y=disp_y, yref="y1",
-                text=short_tag, hovertext=f"<b>Exact Level: ₹{y_val}</b><br>{m['tag']}",
-                showarrow=False, xanchor="left", yanchor="middle",
-                font=dict(size=10, color=m["color"]),
-                bgcolor="rgba(15, 23, 42, 0.94)", bordercolor=m["color"], borderwidth=1, borderpad=2
+                x=1.01,
+                xref="paper",
+                y=disp_y,
+                yref="y1",
+                ax=1.002,
+                ay=y_val,
+                axref="paper",
+                ayref="y1",
+                text=f"<b>{short_tag}</b>" if is_trade_lvl else short_tag,
+                hovertext=f"<b>Exact Level: ₹{y_val}</b><br>{m['tag']}",
+                showarrow=True,
+                arrowhead=0,
+                arrowwidth=1,
+                arrowcolor=m["color"],
+                xanchor="left",
+                yanchor="middle",
+                font=dict(size=10.5 if is_trade_lvl else 9.5, color="#f8fafc"),
+                bgcolor="#0f172a" if is_trade_lvl else "rgba(30, 41, 59, 0.90)",
+                bordercolor=m["color"],
+                borderwidth=1.5 if is_trade_lvl else 1,
+                borderpad=3,
             )
             hover_x.append(last_x)
             hover_y.append(y_val)
@@ -1169,46 +1195,59 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         except Exception:
             continue
 
-    # Interactive Hover Glow Markers on the right edge of candles
     if hover_x:
         fig.add_trace(go.Scatter(
             x=hover_x, y=hover_y, mode="markers",
-            marker=dict(size=9, color=hover_colors, line=dict(width=1.5, color="white"), opacity=0.85),
+            marker=dict(size=8, color=hover_colors, line=dict(width=1.5, color="#0f172a"), opacity=0.9),
             text=hover_texts, hoverinfo="text", showlegend=False
         ), row=1, col=1)
 
-    fig.update_yaxes(range=[final_y_min, final_y_max], gridcolor="rgba(148,163,184,0.12)", row=1, col=1)
+    fig.update_yaxes(
+        range=[final_y_min, final_y_max],
+        gridcolor="rgba(100,116,139,0.18)",
+        tickprefix="₹",
+        row=1,
+        col=1,
+    )
     if show_rsi:
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["RSI14"], mode="lines", line=dict(color="#c084fc", width=1.8), name="RSI (14)"), row=2, col=1)
-        fig.add_hline(y=70, line_dash="dash", line_color="#ef4444", line_width=1.2, row=2, col=1)
-        fig.add_hline(y=50, line_dash="dot", line_color="#facc15", line_width=1.3, row=2, col=1)
-        fig.add_hline(y=30, line_dash="dash", line_color="#22c55e", line_width=1.2, row=2, col=1)
-        fig.update_yaxes(title_text="RSI", range=[0, 100], tickvals=[30, 50, 70], gridcolor="rgba(148,163,184,0.12)", row=2, col=1)
-    fmt_str = "%H:%M" if timeframe_mode == "Intraday (Custom Tick)" else "%d %b %y"
-    if hasattr(plot_df.index, "strftime"):
-        plot_df.index = plot_df.index.strftime(fmt_str)
+        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["RSI14"], mode="lines", line=dict(color="#7c3aed", width=2.0), name="RSI (14)"), row=2, col=1)
+        fig.add_hrect(y0=70, y1=100, fillcolor="rgba(239, 68, 68, 0.08)", line_width=0, row=2, col=1)
+        fig.add_hrect(y0=0, y1=30, fillcolor="rgba(34, 197, 94, 0.08)", line_width=0, row=2, col=1)
+        fig.add_hline(y=70, line_dash="dash", line_color="#dc2626", line_width=1.2, row=2, col=1)
+        fig.add_hline(y=50, line_dash="dot", line_color="#d97706", line_width=1.2, row=2, col=1)
+        fig.add_hline(y=30, line_dash="dash", line_color="#16a34a", line_width=1.2, row=2, col=1)
+        fig.update_yaxes(title_text="RSI", range=[0, 100], tickvals=[30, 50, 70], gridcolor="rgba(100,116,139,0.18)", row=2, col=1)
+
     if timeframe_mode == "Intraday (Custom Tick)":
         tick_idx = [i for i, lbl in enumerate(plot_df.index) if lbl.endswith(":00") or lbl.endswith(":30") or i == len(plot_df) - 1]
     else:
         seen_months = set()
         tick_idx = []
         for i, lbl in enumerate(plot_df.index):
-            m_key = lbl[3:]  # e.g., "Jun 26", "Jul 26"
+            m_key = lbl[3:]
             if m_key not in seen_months:
                 seen_months.add(m_key)
                 tick_idx.append(i)
-    fig.update_xaxes(type="category", tickmode="array", tickvals=tick_idx, ticktext=[plot_df.index[i] for i in tick_idx], gridcolor="rgba(148,163,184,0.12)")
+    fig.update_xaxes(type="category", tickmode="array", tickvals=tick_idx, ticktext=[plot_df.index[i] for i in tick_idx], gridcolor="rgba(100,116,139,0.18)")
 
     fig.update_layout(
-        title=dict(text=f"{label_name} — {level_horizon} ({zoom_window})", y=0.97),
+        title=dict(text=f"<b>{label_name}</b> — {level_horizon} ({zoom_window})", y=0.985, x=0.01, font=dict(size=15)),
         xaxis_rangeslider_visible=False,
         xaxis2_rangeslider_visible=False,
-        bargap=0.80,
-        hovermode="closest",
-        height=680 if show_rsi else 560,
-        margin=dict(l=55, r=220, t=85, b=40),
-        template="plotly_dark",
-        legend=dict(orientation="h", yanchor="bottom", y=1.03, xanchor="left", x=0)
+        bargap=0.72,
+        hovermode="x unified",
+        height=700 if show_rsi else 580,
+        margin=dict(l=60, r=245, t=105, b=40),
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.01,
+            xanchor="left",
+            x=0.0,
+            bgcolor="rgba(15, 23, 42, 0.06)",
+            borderwidth=0,
+            font=dict(size=11),
+        ),
     )
     return fig
 
