@@ -917,11 +917,11 @@ def compute_liquidity_and_swings(ticker, d_swing=10, w_swing=20, m_swing=63):
     if isinstance(df_1y.columns, pd.MultiIndex):
         df_1y.columns = df_1y.columns.get_level_values(0)
     if len(df_1y) < 30:
+        return None
     w52_high = round(float(df_1y["High"].iloc[-min(252, len(df_1y)) :].max()), 2)
     w52_low = round(float(df_1y["Low"].iloc[-min(252, len(df_1y)) :].min()), 2)
     ath = round(float(df_1y["High"].max()), 2)
     atl = round(float(df_1y["Low"].min()), 2)
-        return None
 
     pdo, pdh, pdl, pdc = get_prev_day_ohlc(df_1y)
     ohlc = {
@@ -929,8 +929,6 @@ def compute_liquidity_and_swings(ticker, d_swing=10, w_swing=20, m_swing=63):
         "PDH": round(pdh, 2),
         "PDL": round(pdl, 2),
         "PDC": round(pdc, 2),
-        "extremes": {"W52_H": w52_high, "W52_L": w52_low, "ATH": ath, "ATL": atl},
-
     }
 
     d_len = min(int(d_swing), len(df_1y) - 1)
@@ -944,6 +942,7 @@ def compute_liquidity_and_swings(ticker, d_swing=10, w_swing=20, m_swing=63):
         "W_SL": round(float(df_1y["Low"].iloc[-(w_len + 1):-1].min()), 2),
         "M_SH": round(float(df_1y["High"].iloc[-(m_len + 1):-1].max()), 2),
         "M_SL": round(float(df_1y["Low"].iloc[-(m_len + 1):-1].min()), 2)
+        "extremes": {"W52_H": w52_high, "W52_L": w52_low, "ATH": ath, "ATL": atl},
     }
 
     vp_df = df_1y.iloc[-60:].copy()
