@@ -493,12 +493,18 @@ for ticker in tickers:
             today_df = df_i[df_i.index.date == latest_date].copy()
             if len(today_df) < max(orb_bars, 2):
                 continue
-
             ltp = float(today_df["Close"].iloc[-1])
             day_chg_pct = ((ltp - pdc) / pdc) * 100
             last_high = float(today_df["High"].iloc[-1])
             last_low = float(today_df["Low"].iloc[-1])
             clv = round(float(compute_clv(last_high, last_low, ltp)), 2)
+
+            tp = (today_df["High"] + today_df["Low"] + today_df["Close"]) / 3
+            cum_vol = today_df["Volume"].cumsum()
+            if float(cum_vol.iloc[-1]) == 0:
+                continue
+            vwap = float((tp * today_df["Volume"]).cumsum().iloc[-1] / cum_vol.iloc[-1])
+
             # --- Institutional BTST / STBT & Next-Day Watchlist Classifier ---
             d_clv = round(float(compute_clv(float(high_d.iloc[-1]), float(low_d.iloc[-1]), ltp)), 2)
             if (
@@ -524,12 +530,6 @@ for ticker in tickers:
                 tmrw_sig = f"NEXT-DAY COIL {side_lbl} (NR7/Squeeze | D-CLV {d_clv:+.2f})"
             else:
                 tmrw_sig = "NONE"
-
-            tp = (today_df["High"] + today_df["Low"] + today_df["Close"]) / 3
-            cum_vol = today_df["Volume"].cumsum()
-            if float(cum_vol.iloc[-1]) == 0:
-                continue
-            vwap = float((tp * today_df["Volume"]).cumsum().iloc[-1] / cum_vol.iloc[-1])
 
             i_fast_ema = float(today_df["Close"].ewm(span=fast_ema, adjust=False).mean().iloc[-1])
             i_med_ema = float(today_df["Close"].ewm(span=med_ema, adjust=False).mean().iloc[-1])
@@ -713,13 +713,12 @@ for ticker in tickers:
                 "Entry Price": entry_price,
                 "Stop Loss": round(sl_level, 2),
                 "Target Price": round(target_price, 2),
-                "R:R": f"1:{rr_mult:.1f}",
+                "R:R": f"1:{rr_mult:.1f}",                
                 "Qty (Shares)": suggested_qty,
             })
         except Exception:
             continue
     return pd.DataFrame(rows)
-
 
 def compute_bottom_up_breadth(full_df):
     if full_df.empty:
