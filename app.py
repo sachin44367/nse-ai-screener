@@ -413,36 +413,36 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
     rows = []
     period_i = get_period_for_interval(interval)
     orb_bars = get_orb_bars_count(interval)
+    def _chunked_yf_download(t_list, per, itv, chunk_size=50):
+        import time as py_time
+        frames = []
+        for idx in range(0, len(t_list), chunk_size):
+            batch = t_list[idx : idx + chunk_size]
+            try:
+                part = yf.download(
+                    batch,
+                    period=per,
+                    interval=itv,
+                    group_by="ticker",
+                    progress=False,
+                    threads=True,
+                )
+                if part is not None and not part.empty:
+                    frames.append(part)
+            except Exception:
+                pass
+            py_time.sleep(0.35)
+        return pd.concat(frames, axis=1) if frames else pd.DataFrame()
 
-def _chunked_yf_download(t_list, per, itv, chunk_size=50):
-    frames = []
-    for idx in range(0, len(t_list), chunk_size):
-        batch = t_list[idx : idx + chunk_size]
+    data_d = _chunked_yf_download(tickers, "1y", "1d")
+    data_i = _chunked_yf_download(tickers, period_i, interval)
+
+    for ticker in tickers:
         try:
-            part = yf.download(
-                batch,
-                period=per,
-                interval=itv,
-                group_by="ticker",
-                progress=False,
-                threads=True,
-            )
-            if part is not None and not part.empty:
-                frames.append(part)
-        except Exception:
-            pass
-        time.sleep(0.35)
-    return pd.concat(frames, axis=1) if frames else pd.DataFrame()
-
-data_d = _chunked_yf_download(tickers, "1y", "1d")
-data_i = _chunked_yf_download(tickers, period_i, interval)
-
-for ticker in tickers:
-    try:
-        df_d = data_d[ticker].dropna(how="all") if len(tickers) > 1 else data_d
-        df_i = data_i[ticker].dropna(how="all") if len(tickers) > 1 else data_i
-        if len(df_d) < 60 or df_i.empty:
-            continue
+            df_d = data_d[ticker].dropna(how="all") if len(tickers) > 1 else data_d
+            df_i = data_i[ticker].dropna(how="all") if len(tickers) > 1 else data_i
+            if len(df_d) < 60 or df_i.empty:
+                continue
 
             close_d = df_d["Close"]
             high_d = df_d["High"]
