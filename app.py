@@ -1998,24 +1998,28 @@ else:
 
 u1, u2 = st.columns([1, 1])
 with u1:
-default_syms = sorted([t.replace(".NS", "") for t in fno_list])
-avail_syms = (
-    full_df["Symbol"].sort_values().tolist()
-    if (not full_df.empty and "Symbol" in full_df.columns)
-    else default_syms
-)
-u_sym = st.selectbox("Select Any NSE Stock", avail_syms, key="univ_sym")
-        
+    default_syms = sorted([t.replace(".NS", "") for t in fno_list])
+    avail_syms = (
+        full_df["Symbol"].sort_values().tolist()
+        if (not full_df.empty and "Symbol" in full_df.columns)
+        else default_syms
+    )
+    u_sym = st.selectbox("Select Any NSE Stock", avail_syms, key="univ_sym")
+
 with u2:
-        u_mode = st.selectbox("Chart Timeframe", ["Intraday (Custom Tick)", "Daily (Custom EMAs & SMA)"], key="univ_mode")
-u_row = full_df[full_df["Symbol"] == u_sym].iloc[0]
-st.plotly_chart(
-plot_custom_chart(
-u_row["Ticker"], u_row["Symbol"], u_mode, custom_interval,
-fast_ema, med_ema, slow_ema, lt_sma, row_meta=u_row.to_dict()
-),
-width="stretch"
-)
+    u_mode = st.selectbox("Chart Timeframe", ["Intraday (Custom Tick)", "Daily (Custom EMAs & SMA)"], key="univ_mode")
+
+if not full_df.empty and "Symbol" in full_df.columns and u_sym in full_df["Symbol"].values:
+    u_row = full_df[full_df["Symbol"] == u_sym].iloc[0]
+    st.plotly_chart(
+        plot_custom_chart(
+            u_row["Ticker"], u_row["Symbol"], u_mode, custom_interval,
+            fast_ema, med_ema, slow_ema, lt_sma, row_meta=u_row.to_dict()
+        ),
+        width="stretch"
+    )
+else:
+    st.info(f"Chart for **{u_sym}** will render automatically once market scan data loads.")
 st.divider()
 @st.cache_data(ttl=60)
 def cached_load_snapshots(gh_token):
@@ -2040,15 +2044,16 @@ with st.expander("📜 Saved Research Snapshots (Now vs. Then Comparison & Live 
             sym_tag = snap_obj.get("symbol")
             entry_ltp = snap_obj.get("ltp_at_call")
             if sym_tag and entry_ltp:
-                live_match = full_df[full_df["Symbol"] == sym_tag]
-                if not live_match.empty:
-                    curr_ltp = float(live_match["LTP"].iloc[0])
-                    chg_since = round(((curr_ltp - float(entry_ltp)) / float(entry_ltp)) * 100, 2)
-                    st.metric(
-                        label=f"{sym_tag} Performance Since Report",
-                        value=f"₹{curr_ltp:,.2f} (Now)",
-                        delta=f"{chg_since}% vs ₹{entry_ltp} (Then)"
-                    )
+                if sym_tag and entry_ltp and not full_df.empty and "Symbol" in full_df.columns:
+                    live_match = full_df[full_df["Symbol"] == sym_tag]
+                    if not live_match.empty:
+                        curr_ltp = float(live_match["LTP"].iloc[0])
+                        chg_since = round(((curr_ltp - float(entry_ltp)) / float(entry_ltp)) * 100, 2)
+                        st.metric(
+                            label=f"{sym_tag} Performance Since Report",
+                            value=f"₹{curr_ltp:,.2f} (Now)",
+                            delta=f"{chg_since}% vs ₹{entry_ltp} (Then)"
+                        )
             st.markdown(snap_obj.get("report", ""))
 
         col_a, col_b = st.columns(2)
@@ -2191,11 +2196,12 @@ with u_tab2:
                 beyond_fno = [
                     "IRFC.NS", "RVNL.NS", "SUZLON.NS", "KPITTECH.NS", "TATAPOWER.NS",
                     "MAZDOCK.NS", "COCHINSHIP.NS", "IREDA.NS", "HUDCO.NS", "NBCC.NS",
-                    "SJVN.NS", "NHPC.NS", "ZOMATO.NS", "PAYTM.NS", "POLICYBZR.NS",
+                    "SJVN.NS", "NHPC.NS", "ETERNAL.NS", "PAYTM.NS", "POLICYBZR.NS",
                     "JIOFIN.NS", "ADANIPOWER.NS", "TATAELXSI.NS", "DIXON.NS", "KAYNES.NS",
                     "CDSL.NS", "BSE.NS", "ANGELONE.NS", "MCX.NS", "VBL.NS"
                 ]
-                extra_tickers = [t for t in beyond_fno if t not in full_df["Ticker"].values]
+                existing_tickers = set(full_df["Ticker"].values) if (not full_df.empty and "Ticker" in full_df.columns) else set()
+                extra_tickers = [t for t in beyond_fno if t not in existing_tickers]
                 extra_rows = []
                 if extra_tickers:
                     ex_d = yf.download(extra_tickers, period="6mo", interval="1d", group_by="ticker", progress=False, threads=True)
@@ -2217,7 +2223,14 @@ with u_tab2:
                             })
                         except Exception:
                             continue
-                combined_df = pd.concat([
+
+                base_cols = ["Symbol", "Sector", "LTP", "1M Ret %", "6M Ret %", "RSI (14)", f"Daily EMA{slow_ema}", "Daily Vol Ratio"]
+                if not full_df.empty and all(c in full_df.columns for c in base_cols):
+                    base_df = full_df[base_cols].rename(columns={f"Daily EMA{slow_ema}": "Daily EMA50"})
+                    combined_df = pd.concat([base_df, pd.DataFrame(extra_rows)], ignore_index=True)
+                else:
+                    combined_df = pd.DataFrame(extra_rows)
+
                     full_df[["Symbol", "Sector", "LTP", "1M Ret %", "6M Ret %", "RSI (14)", f"Daily EMA{slow_ema}", "Daily Vol Ratio"]].rename(columns={f"Daily EMA{slow_ema}": "Daily EMA50"}),
                     pd.DataFrame(extra_rows)
                 ], ignore_index=True)
