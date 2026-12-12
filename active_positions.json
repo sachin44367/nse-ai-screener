@@ -8,5 +8,15 @@
     "sl": 2739.34,
     "target": 2629.98,
     "added_at": "12 Dec 2026 04:08 PM IST"
+  },
+  {
+    "symbol": "FEDERALBNK",
+    "side": "PENDING LONG",
+    "entry": 349.6,
+    "ref_ltp": 346.25,
+    "qty": 141,
+    "sl": 342.56,
+    "target": 367.21,
+    "added_at": "12 Dec 2026 04:09 PM IST"
   }
 ]
