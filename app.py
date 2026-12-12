@@ -689,6 +689,13 @@ def scan_institutional_engine(tickers, interval, fast_ema, med_ema, slow_ema, lt
                 else (entry_price - (risk_per_share * rr_mult))
             )
             suggested_qty = max(1, int(max_risk_rs // risk_per_share))
+            if ltp >= high_52w * 0.998 and day_chg_pct > 0:
+                entry_price = round(max(ltp, high_52w), 2)
+                sl_level = round(max(vwap, entry_price - (1.0 * atr_14)), 2)
+                risk_per_share = max(abs(entry_price - sl_level), round(entry_price * 0.004, 2))
+                rr_mult = 3.0
+                target_price = round(entry_price + (risk_per_share * rr_mult), 2)
+                suggested_qty = max(1, int(max_risk_rs // risk_per_share))
 
             rows.append({
                 "Symbol": sym, "Sector": sector, "Ticker": ticker,
@@ -906,10 +913,14 @@ def add_chart_indicators(df, show_bb=True, show_st=True):
     return df
 
 def compute_liquidity_and_swings(ticker, d_swing=10, w_swing=20, m_swing=63):
-    df_1y = yf.download(ticker, period="1y", interval="1d", progress=False)
+    df_1y = yf.download(ticker, period="max", interval="1d", progress=False)
     if isinstance(df_1y.columns, pd.MultiIndex):
         df_1y.columns = df_1y.columns.get_level_values(0)
     if len(df_1y) < 30:
+    w52_high = round(float(df_1y["High"].iloc[-min(252, len(df_1y)) :].max()), 2)
+    w52_low = round(float(df_1y["Low"].iloc[-min(252, len(df_1y)) :].min()), 2)
+    ath = round(float(df_1y["High"].max()), 2)
+    atl = round(float(df_1y["Low"].min()), 2)
         return None
 
     pdo, pdh, pdl, pdc = get_prev_day_ohlc(df_1y)
@@ -917,7 +928,9 @@ def compute_liquidity_and_swings(ticker, d_swing=10, w_swing=20, m_swing=63):
         "PDO": round(pdo, 2),
         "PDH": round(pdh, 2),
         "PDL": round(pdl, 2),
-        "PDC": round(pdc, 2)
+        "PDC": round(pdc, 2),
+        "extremes": {"W52_H": w52_high, "W52_L": w52_low, "ATH": ath, "ATL": atl},
+
     }
 
     d_len = min(int(d_swing), len(df_1y) - 1)
@@ -1173,7 +1186,7 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
             placed_y.append(disp_y)
 
             is_act = m["is_action"]
-            short_tag = m["tag"] if len(m["tag"]) <= 34 else m["tag"][:31] + "..."
+            short_tag = m["tag"] if len(m["tag"]) <= 48 else m["tag"][:45] + "..."
 
             fig.add_hline(
                 y=y_val,
@@ -1252,7 +1265,7 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         bargap=0.72,
         hovermode="x unified",
         height=720 if show_rsi else 600,
-        margin=dict(l=60, r=250, t=105, b=40),
+        margin=dict(l=60, r=290, t=105, b=40),
         legend=dict(
             orientation="h",
             yanchor="bottom",
