@@ -942,7 +942,6 @@ def compute_liquidity_and_swings(ticker, d_swing=10, w_swing=20, m_swing=63):
         "W_SL": round(float(df_1y["Low"].iloc[-(w_len + 1):-1].min()), 2),
         "M_SH": round(float(df_1y["High"].iloc[-(m_len + 1):-1].max()), 2),
         "M_SL": round(float(df_1y["Low"].iloc[-(m_len + 1):-1].min()), 2),
-        "extremes": {"W52_H": w52_high, "W52_L": w52_low, "ATH": ath, "ATL": atl},
     }
 
     vp_df = df_1y.iloc[-60:].copy()
@@ -959,7 +958,14 @@ def compute_liquidity_and_swings(ticker, d_swing=10, w_swing=20, m_swing=63):
     high_vol_bins = np.where(vol_by_bin >= vol_by_bin.max() * 0.65)[0]
     liq_low = round(float(bins[high_vol_bins.min()]), 2)
     liq_high = round(float(bins[high_vol_bins.max() + 1]), 2)
-    return {"ohlc": ohlc, "swings": swings, "poc": poc_price, "liq_low": liq_low, "liq_high": liq_high}
+    return {
+        "ohlc": ohlc,
+        "swings": swings,
+        "extremes": {"W52_H": w52_high, "W52_L": w52_low, "ATH": ath, "ATL": atl},
+        "poc": poc_price,
+        "liq_high": liq_high,
+        "liq_low": liq_low,
+    }
 @st.fragment
 def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, med_ema, slow_ema, lt_sma, row_meta=None, pos_overlay=None):
     from plotly.subplots import make_subplots
