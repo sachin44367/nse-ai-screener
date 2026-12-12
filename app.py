@@ -941,7 +941,7 @@ def compute_liquidity_and_swings(ticker, d_swing=10, w_swing=20, m_swing=63):
         "W_SH": round(float(df_1y["High"].iloc[-(w_len + 1):-1].max()), 2),
         "W_SL": round(float(df_1y["Low"].iloc[-(w_len + 1):-1].min()), 2),
         "M_SH": round(float(df_1y["High"].iloc[-(m_len + 1):-1].max()), 2),
-        "M_SL": round(float(df_1y["Low"].iloc[-(m_len + 1):-1].min()), 2)
+        "M_SL": round(float(df_1y["Low"].iloc[-(m_len + 1):-1].min()), 2),
         "extremes": {"W52_H": w52_high, "W52_L": w52_low, "ATH": ath, "ATL": atl},
     }
 
