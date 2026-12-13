@@ -1016,10 +1016,34 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         ["Full Session / Range", "Last 1 Hr", "Last 2 Hrs", "Last 4 Hrs"] if timeframe_mode == "Intraday (Custom Tick)" else ["Last 6 Months (130D)", "Last 1 Month (22D)", "Last 3 Months (65D)", "Full 1 Year (250D)"],
         key=f"zoom_{label_name}_{timeframe_mode}"
     )
-    d_swing = z2.number_input("Short Swing (Days)", min_value=3, max_value=30, value=10, step=1, key=f"dsw_{label_name}_{timeframe_mode}")
-    w_swing = z3.number_input("Med Swing (Days)", min_value=10, max_value=60, value=20, step=5, key=f"wsw_{label_name}_{timeframe_mode}")
-    m_swing = z4.number_input("Major Swing (Days)", min_value=30, max_value=250, value=63, step=7, key=f"msw_{label_name}_{timeframe_mode}")
+    is_intra_mode = timeframe_mode == "Intraday (Custom Tick)"
+    unit_lbl = "Candles" if is_intra_mode else "Days"
+    unit_short = "c" if is_intra_mode else "D"
 
+    d_swing = z2.number_input(
+        f"Short Swing ({unit_lbl})",
+        min_value=1,
+        max_value=10,
+        value=5 if is_intra_mode else 5,
+        step=1,
+        key=f"dsw_{label_name}_{timeframe_mode}",
+    )
+    w_swing = z3.number_input(
+        f"Med Swing ({unit_lbl})",
+        min_value=5,
+        max_value=30,
+        value=15 if is_intra_mode else 20,
+        step=1,
+        key=f"wsw_{label_name}_{timeframe_mode}",
+    )
+    m_swing = z4.number_input(
+        f"Long Swing ({unit_lbl})",
+        min_value=10,
+        max_value=250,
+        value=45 if is_intra_mode else 63,
+        step=5,
+        key=f"msw_{label_name}_{timeframe_mode}",
+    )
     layer_choices = [
         "🎯 Buy/Sell/SL/TGT",
         "📊 Supply/Demand Liq",
@@ -1036,11 +1060,9 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
     ) or list()
     scale_to_candles_only = st.checkbox(
         "🕯️ Crisp Candle Zoom (Fit Y-Axis Strictly to Candles — Ignore Far SL/TGT/Macro)",
-        value=(timeframe_mode == "Intraday (Custom Tick)"),
+        value=False,
         key=f"fit_c_{label_name}_{timeframe_mode}",
     )
-
-    struct_data = compute_liquidity_and_swings(ticker, int(d_swing), int(w_swing), int(m_swing))
 
     if timeframe_mode == "Intraday (Custom Tick)":
         df = yf.download(ticker, period=get_period_for_interval(interval), interval=interval, progress=False)
@@ -1084,6 +1106,20 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
             plot_df = df.iloc[-250:].copy()
         else:
             plot_df = df.iloc[-130:].copy()
+    struct_data = compute_liquidity_and_swings(ticker, int(d_swing), int(w_swing), int(m_swing))
+    if is_intra_mode and struct_data and len(df) >= 2:
+        hist_i = df.iloc[:-1] if len(df) > 2 else df
+        c1_n = min(int(d_swing), len(hist_i))
+        c2_n = min(int(w_swing), len(hist_i))
+        c3_n = min(int(m_swing), len(hist_i))
+        struct_data["swings"] = {
+            "D_SH": round(float(hist_i["High"].iloc[-c1_n:].max()), 2),
+            "D_SL": round(float(hist_i["Low"].iloc[-c1_n:].min()), 2),
+            "W_SH": round(float(hist_i["High"].iloc[-c2_n:].max()), 2),
+            "W_SL": round(float(hist_i["Low"].iloc[-c2_n:].min()), 2),
+            "M_SH": round(float(hist_i["High"].iloc[-c3_n:].max()), 2),
+            "M_SL": round(float(hist_i["Low"].iloc[-c3_n:].min()), 2),
+        }
 
     fmt_str = "%H:%M" if timeframe_mode == "Intraday (Custom Tick)" else "%d %b %y"
     if hasattr(plot_df.index, "strftime"):
@@ -1145,35 +1181,64 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
     if struct_data:
         s = struct_data["swings"]
         if "📊 Supply/Demand Liq" in selected_layers:
-            sz = struct_data.get("supply_zone")
-            if sz:
-                if sz["hi"] >= y_min_bound and sz["lo"] <= y_max_bound:
-                    fig.add_hrect(y0=max(sz["lo"], y_min_bound), y1=min(sz["hi"], y_max_bound), fillcolor="rgba(239, 68, 68, 0.12)", line_width=0, row=1, col=1)
-                add_lvl(sz["poc"], f"Supply Liq (Res) {sz['poc']}", "#dc2626", "dashdot", 1.4, force_show=True)
-            dz = struct_data.get("demand_zone")
-            if dz:
-                if dz["hi"] >= y_min_bound and dz["lo"] <= y_max_bound:
-                    fig.add_hrect(y0=max(dz["lo"], y_min_bound), y1=min(dz["hi"], y_max_bound), fillcolor="rgba(34, 197, 94, 0.12)", line_width=0, row=1, col=1)
-                add_lvl(dz["poc"], f"Demand Liq (Sup) {dz['poc']}", "#16a34a", "dashdot", 1.4, force_show=True)
+            curr_px = float(plot_df["Close"].iloc[-1])
+            if timeframe_mode == "Intraday (Custom Tick)" and len(plot_df) >= 6:
+                p_df = plot_df.copy()
+                p_df["TP"] = (p_df["High"] + p_df["Low"] + p_df["Close"]) / 3.0
+                above_i = p_df[p_df["High"] > curr_px]
+                below_i = p_df[p_df["Low"] < curr_px]
+                if not above_i.empty:
+                    s_idx = above_i["Volume"].idxmax()
+                    s_poc = round(float(above_i.loc[s_idx, "TP"]), 2)
+                    s_lo = round(max(curr_px, float(above_i.loc[s_idx, "Low"])), 2)
+                    s_hi = round(float(above_i.loc[s_idx, "High"]), 2)
+                else:
+                    s_poc = round(float(struct_data["ohlc"]["PDH"]), 2)
+                    s_lo = round(max(curr_px, s_poc * 0.998), 2)
+                    s_hi = round(max(s_lo + 0.05, s_poc * 1.002), 2)
+
+                if not below_i.empty:
+                    d_idx = below_i["Volume"].idxmax()
+                    d_poc = round(float(below_i.loc[d_idx, "TP"]), 2)
+                    d_hi = round(min(curr_px, float(below_i.loc[d_idx, "High"])), 2)
+                    d_lo = round(float(below_i.loc[d_idx, "Low"]), 2)
+                else:
+                    d_poc = round(float(struct_data["ohlc"]["PDL"]), 2)
+                    d_hi = round(min(curr_px, d_poc * 1.002), 2)
+                    d_lo = round(min(d_hi - 0.05, d_poc * 0.998), 2)
+            else:
+                sz = struct_data.get("supply_zone") or {}
+                dz = struct_data.get("demand_zone") or {}
+                s_poc = sz.get("poc", s["W_SH"])
+                s_lo = round(max(curr_px, float(sz.get("lo", s_poc))), 2)
+                s_hi = round(max(s_lo + 0.05, float(sz.get("hi", s_poc))), 2)
+                d_poc = dz.get("poc", s["W_SL"])
+                d_hi = round(min(curr_px, float(dz.get("hi", d_poc))), 2)
+                d_lo = round(min(d_hi - 0.05, float(dz.get("lo", d_poc))), 2)
+
+            fig.add_hrect(y0=s_lo, y1=s_hi, fillcolor="rgba(239, 68, 68, 0.16)", line_width=0, row=1, col=1)
+            add_lvl(s_poc, f"🔴 Supply Liq (Res) {s_poc}", "#dc2626", "dashdot", 1.5, force_show=True)
+            fig.add_hrect(y0=d_lo, y1=d_hi, fillcolor="rgba(34, 197, 94, 0.16)", line_width=0, row=1, col=1)
+            add_lvl(d_poc, f"🟢 Demand Liq (Sup) {d_poc}", "#16a34a", "dashdot", 1.5, force_show=True)
 
         if "📐 ST & LT S/R" in selected_layers:
             sr = struct_data.get("sr_levels", {})
-            add_lvl(s["W_SH"], f"ST-Res ({int(w_swing)}D) {s['W_SH']}", "#ea580c", "dash", 1.3, force_show=True)
-            add_lvl(s["W_SL"], f"ST-Sup ({int(w_swing)}D) {s['W_SL']}", "#0d9488", "dash", 1.3, force_show=True)
-            add_lvl(s["M_SH"], f"LT-Res ({int(m_swing)}D) {s['M_SH']}", "#991b1b", "solid", 1.4, force_show=True)
-            add_lvl(s["M_SL"], f"LT-Sup ({int(m_swing)}D) {s['M_SL']}", "#065f46", "solid", 1.4, force_show=True)
+            add_lvl(s["W_SH"], f"ST-Res ({int(w_swing)}{unit_short}) {s['W_SH']}", "#ea580c", "dash", 1.3, force_show=True)
+            add_lvl(s["W_SL"], f"ST-Sup ({int(w_swing)}{unit_short}) {s['W_SL']}", "#0d9488", "dash", 1.3, force_show=True)
+            add_lvl(s["M_SH"], f"LT-Res ({int(m_swing)}{unit_short}) {s['M_SH']}", "#991b1b", "solid", 1.4, force_show=True)
+            add_lvl(s["M_SL"], f"LT-Sup ({int(m_swing)}{unit_short}) {s['M_SL']}", "#065f46", "solid", 1.4, force_show=True)
             if sr.get("EMA50"):
                 add_lvl(sr["EMA50"], f"EMA50 (ST) {sr['EMA50']}", "#6366f1", "dot", 1.2)
             if sr.get("SMA200"):
                 add_lvl(sr["SMA200"], f"SMA200 (LT) {sr['SMA200']}", "#4f46e5", "dash", 1.3)
 
         if "⛰️ Custom Swings" in selected_layers:
-            add_lvl(s["D_SH"], f"{int(d_swing)}D-Hi {s['D_SH']}", "#15803d", "dot", 1.2, force_show=True)
-            add_lvl(s["D_SL"], f"{int(d_swing)}D-Lo {s['D_SL']}", "#b91c1c", "dot", 1.2, force_show=True)
-            add_lvl(s["W_SH"], f"{int(w_swing)}D-Hi {s['W_SH']}", "#16a34a", "dash", 1.2, force_show=True)
-            add_lvl(s["W_SL"], f"{int(w_swing)}D-Lo {s['W_SL']}", "#dc2626", "dash", 1.2, force_show=True)
-            add_lvl(s["M_SH"], f"{int(m_swing)}D-Hi {s['M_SH']}", "#166534", "solid", 1.3, force_show=True)
-            add_lvl(s["M_SL"], f"{int(m_swing)}D-Lo {s['M_SL']}", "#991b1b", "solid", 1.3, force_show=True)
+            add_lvl(s["D_SH"], f"{int(d_swing)}{unit_short}-Hi {s['D_SH']}", "#15803d", "dot", 1.2, force_show=True)
+            add_lvl(s["D_SL"], f"{int(d_swing)}{unit_short}-Lo {s['D_SL']}", "#b91c1c", "dot", 1.2, force_show=True)
+            add_lvl(s["W_SH"], f"{int(w_swing)}{unit_short}-Hi {s['W_SH']}", "#16a34a", "dash", 1.2, force_show=True)
+            add_lvl(s["W_SL"], f"{int(w_swing)}{unit_short}-Lo {s['W_SL']}", "#dc2626", "dash", 1.2, force_show=True)
+            add_lvl(s["M_SH"], f"{int(m_swing)}{unit_short}-Hi {s['M_SH']}", "#166534", "solid", 1.3, force_show=True)
+            add_lvl(s["M_SL"], f"{int(m_swing)}{unit_short}-Lo {s['M_SL']}", "#991b1b", "solid", 1.3, force_show=True)
 
         if "🏆 52W & ATH/ATL" in selected_layers:
             ex = struct_data.get("extremes", {})
@@ -1248,12 +1313,21 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
             merged.append(item)
 
     if scale_to_candles_only:
-        final_y_min = vis_low - (0.10 * vis_span)
-        final_y_max = vis_high + (0.10 * vis_span)
+        # Fit tightly to candles + immediate intraday/nearby lines within 1.5% of price
+        near_prices = [
+            float(m["price"]) for m in merged
+            if np.isfinite(float(m["price"])) and abs(float(m["price"]) - vis_high) / max(vis_high, 1) <= 0.015
+        ]
+        core_y = [vis_low, vis_high] + near_prices
+        final_y_min = min(core_y) - (0.08 * vis_span)
+        final_y_max = max(core_y) + (0.08 * vis_span)
     else:
-        all_plotted = [vis_low, vis_high] + [m["price"] for m in merged if np.isfinite(float(m["price"]))]
-        final_y_min = min(all_plotted) - (0.08 * vis_span)
-        final_y_max = max(all_plotted) + (0.08 * vis_span)
+        # Show EVERY selected overlay line (ST/LT S&R, Swings, Target, 52W/ATH) in full view
+        all_plotted = [vis_low, vis_high] + [float(m["price"]) for m in merged if np.isfinite(float(m["price"]))]
+        full_span = max(max(all_plotted) - min(all_plotted), vis_span)
+        final_y_min = min(all_plotted) - (0.06 * full_span)
+        final_y_max = max(all_plotted) + (0.06 * full_span)
+
     total_y_range = max(final_y_max - final_y_min, 1.0)
 
     min_gap = total_y_range * 0.048
