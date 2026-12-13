@@ -1854,15 +1854,24 @@ def render_interactive_index_desk(
                 [
                     "Balanced Institutional (ADX ≥ 20, |CLV| ≥ 0.25)",
                     "Ultra-Strict A+ (ADX ≥ 25, |CLV| ≥ 0.40)",
-                    "🌙 BTST / STBT & Next-Day Watchlist (Daily Close + Vol)",
+                    tmrw_mode_label,
+                    "🔓 All Stocks (No Gate)",
                 ],
                 horizontal=True,
                 key=f"gate_{selected_idx}",
             )
-            is_tomorrow = "BTST" in gate_mode
+            is_tomorrow = gate_mode == tmrw_mode_label
             is_strict = "Ultra-Strict" in gate_mode
+            is_unfiltered = "No Gate" in gate_mode
 
-            if is_tomorrow:
+            if is_unfiltered:
+                qual_df = idx_df.copy()
+                if not qual_df.empty:
+                    qual_df["Side"] = np.where(qual_df["CLV"] >= 0, "LONG", "SHORT")
+                    qual_df["Conviction"] = (
+                        qual_df["ADX (14)"] + (qual_df["CLV"].abs() * 30) + (qual_df["RVOL"] * 10)
+                    ).round(1)
+            elif is_tomorrow:
                 tmrw_ok = (idx_df["Tomorrow Setup"] != "NONE") if "Tomorrow Setup" in idx_df.columns else False
                 valid_ok = (~idx_df["Is_Invalidated"]) if "Is_Invalidated" in idx_df.columns else True
                 qual_df = idx_df[tmrw_ok & valid_ok].copy()
@@ -2359,8 +2368,90 @@ else:
                         st.success(msg)
                     else:
                         st.warning(msg)
+    with st.expander("🎛️ Custom Parameter & Indicator Strategy Builder (Build Your Own Scan)", expanded=False):
+        st.caption("Combine any technical indicators, volume thresholds, and moving-average rules on live F&O data.")
+        cs1, cs2, cs3, cs4 = st.columns(4)
+        c_dir = cs1.selectbox("Trade Direction", ["ANY (Long & Short)", "LONG Only", "SHORT Only"], key="cust_dir")
+        c_adx = cs2.slider("Min ADX (14)", 0.0, 50.0, 20.0, 1.0, key="cust_adx")
+        c_clv = cs3.slider("Min |CLV| Strength", 0.0, 1.0, 0.20, 0.05, key="cust_clv")
+        c_rvol = cs4.slider("Min Intraday RVOL", 0.0, 5.0, 1.0, 0.1, key="cust_rvol")
 
-u1, u2 = st.columns([1, 1])
+        cs5, cs6, cs7, cs8 = st.columns(4)
+        c_rsi = cs5.slider("RSI (14) Range", 0, 100, (30, 80), key="cust_rsi")
+        c_dvol = cs6.slider("Min Daily Vol Ratio", 0.0, 5.0, 1.0, 0.1, key="cust_dvol")
+        c_sqz = cs7.slider("Min Squeeze Score", 0, 100, 0, 5, key="cust_sqz")
+        c_sort = cs8.selectbox("Rank Results By", ["ADX (14)", "RVOL", "Daily Vol Ratio", "Squeeze Score", "Day Chg %"], key="cust_sort")
+
+        ma_rules = st.pills(
+            "Mandatory Price & Moving Average Conditions (Optional):",
+            options=[
+                "Price > VWAP",
+                "Price < VWAP",
+                "Above PDH (Breakout)",
+                "Below PDL (Breakdown)",
+                f"Price > Daily EMA{med_ema}",
+                f"EMA{med_ema} > EMA{slow_ema} > SMA{lt_sma}",
+                "Within 5% of 52W High",
+                "Exclude Invalidated / Traps",
+            ],
+            default=["Exclude Invalidated / Traps"],
+            selection_mode="multi",
+            key="cust_ma_rules",
+        ) or list()
+
+        st.session_state["custom_strategy_rules"] = (
+            f"Direction={c_dir} | Min ADX={c_adx} | Min |CLV|={c_clv} | Min RVOL={c_rvol}x | "
+            f"Min Daily Vol={c_dvol}x | RSI Range={c_rsi[0]}-{c_rsi[1]} | Min Squeeze={c_sqz} | "
+            f"Mandatory Rules={', '.join(ma_rules) if ma_rules else 'None'}"
+        )
+
+        cdf = full_df.copy()
+        if c_dir == "LONG Only":
+            cdf = cdf[cdf["CLV"] >= c_clv]
+        elif c_dir == "SHORT Only":
+            cdf = cdf[cdf["CLV"] <= -c_clv]
+        else:
+            cdf = cdf[cdf["CLV"].abs() >= c_clv]
+
+        cdf = cdf[
+            (cdf["ADX (14)"] >= c_adx)
+            & (cdf["RVOL"] >= c_rvol)
+            & (cdf["Daily Vol Ratio"] >= c_dvol)
+            & (cdf["RSI (14)"] >= c_rsi[0])
+            & (cdf["RSI (14)"] <= c_rsi[1])
+            & (cdf["Squeeze Score"] >= c_sqz)
+        ]
+
+        if "Price > VWAP" in ma_rules:
+            cdf = cdf[cdf["LTP"] > cdf["VWAP"]]
+        if "Price < VWAP" in ma_rules:
+            cdf = cdf[cdf["LTP"] < cdf["VWAP"]]
+        if "Above PDH (Breakout)" in ma_rules:
+            cdf = cdf[cdf["LTP"] > cdf["PDH"]]
+        if "Below PDL (Breakdown)" in ma_rules:
+            cdf = cdf[cdf["LTP"] < cdf["PDL"]]
+        if f"Price > Daily EMA{med_ema}" in ma_rules:
+            cdf = cdf[cdf["LTP"] > cdf[f"Daily EMA{med_ema}"]]
+        if f"EMA{med_ema} > EMA{slow_ema} > SMA{lt_sma}" in ma_rules:
+            cdf = cdf[(cdf[f"Daily EMA{med_ema}"] > cdf[f"Daily EMA{slow_ema}"]) & (cdf[f"Daily EMA{slow_ema}"] > cdf[f"Daily SMA{lt_sma}"])]
+        if "Within 5% of 52W High" in ma_rules:
+            cdf = cdf[cdf["Dist 52W %"] >= -5.0]
+        if "Exclude Invalidated / Traps" in ma_rules and "Is_Invalidated" in cdf.columns:
+            cdf = cdf[~cdf["Is_Invalidated"]]
+
+        cdf = cdf.sort_values(by=c_sort, ascending=False)
+        st.markdown(f"**Matching Stocks:** `{len(cdf)}` found")
+        if cdf.empty:
+            st.info("No stocks match your custom filter combination right now. Try relaxing ADX, RVOL, or MA rules.")
+        else:
+            show_cols = [
+                "Symbol", "Sector", "LTP", "Day Chg %", "ADX (14)", "CLV", "Daily CLV",
+                "RVOL", "Daily Vol Ratio", "RSI (14)", "Squeeze Score",
+                "Entry Price", "Stop Loss", "Target Price", "R:R", "Qty (Shares)", "Invalidation Status"
+            ]
+            st.dataframe(cdf[[c for c in show_cols if c in cdf.columns]], width="stretch", hide_index=True)
+
+u1, u2, u3 = st.columns([1.3, 1.3, 1.2])
 with u1:
     default_syms = sorted([t.replace(".NS", "") for t in fno_list])
     avail_syms = (
@@ -2368,21 +2459,175 @@ with u1:
         if (not full_df.empty and "Symbol" in full_df.columns)
         else default_syms
     )
-    u_sym = st.selectbox("Select Any NSE Stock", avail_syms, key="univ_sym")
+    u_sym = st.selectbox("Select F&O Stock", avail_syms, key="univ_sym")
 
 with u2:
-    u_mode = st.selectbox("Chart Timeframe", ["Intraday (Custom Tick)", "Daily (Custom EMAs & SMA)"], key="univ_mode")
+    custom_typed_sym = (
+        st.text_input(
+            "Or Type Any NSE Ticker (Optional)",
+            value="",
+            placeholder="e.g. IRFC, KPITTECH, MAZDOCK",
+            key="univ_custom_sym",
+        )
+        .strip()
+        .upper()
+        .replace(".NS", "")
+    )
 
-if not full_df.empty and "Symbol" in full_df.columns and u_sym in full_df["Symbol"].values:
-    u_row = full_df[full_df["Symbol"] == u_sym].iloc[0]
-    
-    plot_custom_chart(
-        u_row["Ticker"], u_row["Symbol"], u_mode, custom_interval,
-        fast_ema, med_ema, slow_ema, lt_sma, row_meta=u_row.to_dict()
-    ),
-        
+with u3:
+    u_mode = st.selectbox(
+        "Chart Timeframe",
+        ["Intraday (Custom Tick)", "Daily (Custom EMAs & SMA)"],
+        key="univ_mode",
+    )
+
+active_sym = custom_typed_sym if custom_typed_sym else u_sym
+active_ticker = f"{active_sym}.NS"
+
+# --- Single-Stock Instant Institutional Metrics Card ---
+@st.cache_data(ttl=180)
+def fetch_single_stock_inst_metrics(tkr, itv):
+    try:
+        df_d = yf.download(tkr, period="6mo", interval="1d", progress=False)
+        df_i = yf.download(tkr, period=get_period_for_interval(itv), interval=itv, progress=False)
+        if isinstance(df_d.columns, pd.MultiIndex):
+            df_d.columns = df_d.columns.get_level_values(0)
+        if isinstance(df_i.columns, pd.MultiIndex):
+            df_i.columns = df_i.columns.get_level_values(0)
+        if df_d.empty or len(df_d) < 30 or df_i.empty:
+            return None
+
+        close_d, high_d, low_d = df_d["Close"], df_d["High"], df_d["Low"]
+        _, pdh, pdl, pdc = get_prev_day_ohlc(df_d)
+        adx_val = round(float(compute_adx(high_d, low_d, close_d, 14).iloc[-1]), 1)
+        if pd.isna(adx_val):
+            adx_val = 0.0
+
+        avg_vol_20d = float(df_d["Volume"].iloc[-21:-1].mean())
+        d_vol_rat = round(float(df_d["Volume"].iloc[-1]) / avg_vol_20d, 2) if avg_vol_20d > 0 else 1.0
+
+        latest_dt = df_i.index[-1].date()
+        t_df = df_i[df_i.index.date == latest_dt].copy()
+        if len(t_df) < 2:
+            t_df = df_i.iloc[-20:].copy()
+
+        ltp_v = round(float(t_df["Close"].iloc[-1]), 2)
+        chg_v = round(((ltp_v - pdc) / max(pdc, 1)) * 100, 2)
+        clv_i = round(float(compute_clv(float(t_df["High"].iloc[-1]), float(t_df["Low"].iloc[-1]), ltp_v)), 2)
+        clv_d = round(float(compute_clv(float(high_d.iloc[-1]), float(low_d.iloc[-1]), ltp_v)), 2)
+
+        tp_i = (t_df["High"] + t_df["Low"] + t_df["Close"]) / 3.0
+        vwap_v = float((tp_i * t_df["Volume"]).cumsum().iloc[-1] / max(float(t_df["Volume"].cumsum().iloc[-1]), 1.0))
+
+        bars_el = len(t_df)
+        past_dts = sorted(list(set(df_i.index.date)))[:-1]
+        p_vols = [
+            float(df_i[df_i.index.date == d]["Volume"].iloc[:bars_el].sum())
+            for d in past_dts[-4:]
+            if len(df_i[df_i.index.date == d]) >= bars_el
+        ]
+        rvol_v = round(float(t_df["Volume"].sum()) / max(float(np.mean(p_vols)), 1.0), 2) if p_vols else 1.0
+
+        orb_b = get_orb_bars_count(itv)
+        orb_h = float(t_df["High"].iloc[:orb_b].max())
+        orb_l = float(t_df["Low"].iloc[:orb_b].min())
+        tr_d = pd.concat([high_d - low_d, (high_d - close_d.shift()).abs(), (low_d - close_d.shift()).abs()], axis=1).max(axis=1)
+        atr_p = (float(tr_d.rolling(14).mean().iloc[-1]) / max(pdc, 1)) * 100
+        inv_st, is_inv = detect_invalidation_status(t_df, ltp_v, vwap_v, pdh, pdl, orb_h, orb_l, chg_v, atr_p)
+
+        ema20_d = float(close_d.ewm(span=20, adjust=False).mean().iloc[-1])
+        if is_inv:
+            move_sig = f"⚠️ CAUTION ({inv_st}) — Wait for Structure"
+        elif adx_val >= 25 and clv_i >= 0.30 and ltp_v > vwap_v and ltp_v > ema20_d:
+            move_sig = "🚀 STRONG BULLISH TREND — Continuation / Breakout"
+        elif adx_val >= 25 and clv_i <= -0.30 and ltp_v < vwap_v and ltp_v < ema20_d:
+            move_sig = "🔻 STRONG BEARISH TREND — Breakdown / Sell Rallies"
+        elif adx_val >= 20 and ltp_v > vwap_v:
+            move_sig = "📈 MODERATE BULLISH — Hold Above VWAP"
+        elif adx_val >= 20 and ltp_v < vwap_v:
+            move_sig = "📉 MODERATE BEARISH — Weak Below VWAP"
+        else:
+            move_sig = "⏸️ CHOPPY / RANGE-BOUND — Avoid Trend Entries"
+
+        return {
+            "LTP": ltp_v,
+            "Chg": chg_v,
+            "ADX": adx_val,
+            "CLV": clv_i,
+            "D_CLV": clv_d,
+            "RVOL": rvol_v,
+            "D_Vol": d_vol_rat,
+            "Inv": inv_st,
+            "Move": move_sig,
+        }
+    except Exception:
+        return None
+
+u_row_meta = None
+if not full_df.empty and "Symbol" in full_df.columns and active_sym in full_df["Symbol"].values:
+    u_row = full_df[full_df["Symbol"] == active_sym].iloc[0]
+    u_row_meta = u_row.to_dict()
+    m_ltp, m_chg = u_row["LTP"], u_row["Day Chg %"]
+    m_adx, m_clv, m_dclv = u_row["ADX (14)"], u_row["CLV"], u_row["Daily CLV"]
+    m_rvol, m_dvol, m_inv = u_row["RVOL"], u_row["Daily Vol Ratio"], u_row["Invalidation Status"]
+    m_move = f"{u_row['Intra Setup']} | {u_row.get('Tomorrow Setup', 'NONE')}"
 else:
-    st.info(f"Chart for **{u_sym}** will render automatically once market scan data loads.")
+    live_m = fetch_single_stock_inst_metrics(active_ticker, custom_interval)
+    if live_m:
+        m_ltp, m_chg = live_m["LTP"], live_m["Chg"]
+        m_adx, m_clv, m_dclv = live_m["ADX"], live_m["CLV"], live_m["D_CLV"]
+        m_rvol, m_dvol, m_inv = live_m["RVOL"], live_m["D_Vol"], live_m["Inv"]
+        m_move = live_m["Move"]
+    else:
+        m_ltp = None
+
+if m_ltp is not None:
+    with st.container(border=True):
+        st.markdown(f"#### 🏛️ Instant Institutional Metrics: **{active_sym}** (`₹{m_ltp:,.2f}` | `{m_chg:+.2f}%`) — **{m_move}**")
+        ic1, ic2, ic3, ic4, ic5, ic6 = st.columns(6)
+        ic1.metric(
+            "ADX (14) Trend",
+            f"{m_adx}",
+            "Strong ≥25 | Trend ≥20" if m_adx >= 20 else "Choppy (<20 Ref)",
+            delta_color="normal" if m_adx >= 20 else "off",
+        )
+        ic2.metric(
+            "Intraday CLV",
+            f"{m_clv:+.2f}",
+            "Bull ≥+0.25 | Bear ≤-0.25" if abs(m_clv) >= 0.25 else "Neutral (±0.25 Ref)",
+            delta_color="normal" if m_clv >= 0.25 else ("inverse" if m_clv <= -0.25 else "off"),
+        )
+        ic3.metric(
+            "Daily CLV",
+            f"{m_dclv:+.2f}",
+            "BTST ≥+0.60 | STBT ≤-0.60" if abs(m_dclv) >= 0.60 else "Ref: ±0.40 / ±0.60",
+            delta_color="normal" if m_dclv >= 0.40 else ("inverse" if m_dclv <= -0.40 else "off"),
+        )
+        ic4.metric(
+            "Intraday RVOL",
+            f"{m_rvol}x",
+            "Active ≥1.25x Ref" if m_rvol >= 1.25 else "Low Vol (<1.25x Ref)",
+            delta_color="normal" if m_rvol >= 1.25 else "off",
+        )
+        ic5.metric(
+            "Daily Vol Ratio",
+            f"{m_dvol}x",
+            "Inst. Surge ≥1.25x" if m_dvol >= 1.25 else "Normal (<1.25x Ref)",
+            delta_color="normal" if m_dvol >= 1.25 else "off",
+        )
+        ic6.metric(
+            "Structure Status",
+            "CLEAN" if "VALID" in str(m_inv).upper() or "CLEAR" in str(m_inv).upper() else "WARNING",
+            str(m_inv)[:28],
+            delta_color="normal" if "VALID" in str(m_inv).upper() or "CLEAR" in str(m_inv).upper() else "inverse",
+        )
+
+    plot_custom_chart(
+        active_ticker, active_sym, u_mode, custom_interval,
+        fast_ema, med_ema, slow_ema, lt_sma, row_meta=u_row_meta
+    )
+else:
+    st.warning(f"Could not fetch live metrics for `{active_sym}`. Verify the exact NSE symbol.")
 st.divider()
 @st.cache_data(ttl=60)
 def cached_load_snapshots(gh_token):
@@ -2445,6 +2690,11 @@ with u_tab1:
         key="any_stock_horizon"
     )
     any_side = ua3.selectbox("Trade Bias", ["LONG / BUY", "SHORT / SELL"], key="any_stock_side")
+    use_custom_rules = st.checkbox(
+        "🎛️ Enforce My Custom Strategy Builder Rules in This AI Audit",
+        value=True,
+        key="audit_use_custom",
+    )
 
     if st.button(f"🧠 Run Institutional & Stalwarts Audit on {any_sym}", type="primary", key="run_any_audit"):
         if not api_key:
@@ -2498,6 +2748,8 @@ with u_tab1:
                         f"- Live CMP ({curr_dt_str}): ₹{ltp_a} | 52W High: ₹{h52_a} | PDH: ₹{pdh_a} | PDL: ₹{pdl_a}\n"
                         f"- Moving Averages: Daily EMA{med_ema}=₹{ema20_a}, EMA{slow_ema}=₹{ema50_a}, SMA{lt_sma}=₹{sma200_a} | RSI(14)={rsi_a} | ATR(14)=₹{atr_a}\n"
                         f"- User Capital: ₹{capital:,.0f} | Max Risk/Trade: ₹{max_risk_rs:,.0f} ({risk_pct}%)\n"
+                        f"- User's Custom Indicator Checklist: {st.session_state.get('custom_strategy_rules', 'Default Institutional') if use_custom_rules else 'Standard Multi-Factor'}\n"
+                        f"- DUAL-LAYER AUDIT REQUIREMENT: First provide a 'Custom Strategy Scorecard' grading each user rule PASS/FAIL. Second, provide an 'Independent Institutional & News Audit' that evaluates brokerage consensus, FII/DII flows, news catalysts, and higher-timeframe structure independently—explicitly warning if external risks contradict the user's custom rules.\n"
                         f"- Live {curr_yr} Brokerage, Institutional & Market Stalwarts News:\n{inst_headlines}\n\n"
                         f"Provide a structured, high-conviction report:\n"
                         f"1. **{curr_yr} Multi-Institutional & Market Stalwarts Consensus:** Brokerage ratings, target prices, FII/DII or fund house positioning, and fundamental catalysts.\n"
