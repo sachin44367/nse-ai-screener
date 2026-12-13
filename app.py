@@ -1492,7 +1492,7 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         row=1,
         col=1,
     )
-     if show_rsi and rsi_row:
+    if show_rsi and rsi_row:
         fig.add_trace(
             go.Scatter(x=plot_df.index, y=plot_df["RSI14"], mode="lines", line=dict(color="#7c3aed", width=2.0), name="RSI (14)"),
             row=rsi_row,
