@@ -1125,25 +1125,118 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
     if hasattr(plot_df.index, "strftime"):
         plot_df.index = plot_df.index.strftime(fmt_str)
 
-    rows_cnt = 2 if show_rsi else 1
-    heights = [0.72, 0.28] if show_rsi else [1.0]
-    fig = make_subplots(rows=rows_cnt, cols=1, shared_xaxes=True, vertical_spacing=0.06, row_heights=heights)
+    # --- Live Chart Telemetry Strip (CMP, Range, VWAP Bias, Vol Surge) ---
+    curr_c = float(plot_df["Close"].iloc[-1])
+    curr_o = float(plot_df["Open"].iloc[0])
+    sess_hi = float(plot_df["High"].max())
+    sess_lo = float(plot_df["Low"].min())
+    chg_win = round(((curr_c - curr_o) / max(curr_o, 1)) * 100, 2)
+    last_v = float(plot_df["Volume"].iloc[-1])
+    avg_v10 = float(plot_df["Volume"].iloc[-11:-1].mean()) if len(plot_df) >= 4 else max(last_v, 1.0)
+    v_mult = round(last_v / max(avg_v10, 1.0), 2)
+    vwap_status = (
+        f"Above VWAP (₹{round(float(plot_df['VWAP'].iloc[-1]), 2)})"
+        if has_vwap and curr_c >= float(plot_df["VWAP"].iloc[-1])
+        else (f"Below VWAP (₹{round(float(plot_df['VWAP'].iloc[-1]), 2)})" if has_vwap else "Daily Trend")
+    )
+    st.caption(
+        f"**CMP:** `₹{curr_c:,.2f}` ({chg_win:+.2f}% in window)  |  "
+        f"**Window High/Low:** `₹{sess_hi:,.2f}` / `₹{sess_lo:,.2f}`  |  "
+        f"**Bias:** `{vwap_status}`  |  "
+        f"**Last Bar Vol:** `{v_mult}x` 10-bar avg"
+    )
 
-    fig.add_trace(go.Candlestick(
-        x=plot_df.index, open=plot_df["Open"], high=plot_df["High"],
-        low=plot_df["Low"], close=plot_df["Close"], name="Price",
-        increasing_line_color="#16a34a", decreasing_line_color="#dc2626"
-    ), row=1, col=1)
+    # --- 3-Row Institutional Layout: Price (64%) + Volume (16%) + RSI (20%) ---
+    if show_rsi:
+        rows_cnt, vol_row, rsi_row = 3, 2, 3
+        heights = [0.64, 0.16, 0.20]
+    else:
+        rows_cnt, vol_row, rsi_row = 2, 2, None
+        heights = [0.78, 0.22]
+
+    fig = make_subplots(
+        rows=rows_cnt,
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.035,
+        row_heights=heights,
+    )
+
+    # Crisp Candlesticks with Distinct Body & Wick Contrast
+    fig.add_trace(
+        go.Candlestick(
+            x=plot_df.index,
+            open=plot_df["Open"],
+            high=plot_df["High"],
+            low=plot_df["Low"],
+            close=plot_df["Close"],
+            name="Price",
+            increasing=dict(line=dict(color="#15803d", width=1.3), fillcolor="#22c55e"),
+            decreasing=dict(line=dict(color="#b91c1c", width=1.3), fillcolor="#ef4444"),
+        ),
+        row=1,
+        col=1,
+    )
     if has_vwap:
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["VWAP"], mode="lines", line=dict(color="#f59e0b", width=2.2), name="VWAP"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["EMA_A"], mode="lines", line=dict(color="#0284c7", width=1.6), name=name_a), row=1, col=1)
-    fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["EMA_B"], mode="lines", line=dict(color="#7c3aed", width=1.6, dash="dot"), name=name_b), row=1, col=1)
+        fig.add_trace(
+            go.Scatter(x=plot_df.index, y=plot_df["VWAP"], mode="lines", line=dict(color="#f59e0b", width=2.3), name="VWAP"),
+            row=1,
+            col=1,
+        )
+    fig.add_trace(
+        go.Scatter(x=plot_df.index, y=plot_df["EMA_A"], mode="lines", line=dict(color="#0284c7", width=1.7), name=name_a),
+        row=1,
+        col=1,
+    )
+    fig.add_trace(
+        go.Scatter(x=plot_df.index, y=plot_df["EMA_B"], mode="lines", line=dict(color="#7c3aed", width=1.7, dash="dot"), name=name_b),
+        row=1,
+        col=1,
+    )
 
     if show_bb and "BB_UPPER" in plot_df:
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["BB_UPPER"], mode="lines", line=dict(color="rgba(147,51,234,0.55)", width=1.1), name="BB Upper"), row=1, col=1)
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["BB_LOWER"], mode="lines", line=dict(color="rgba(147,51,234,0.55)", width=1.1), fill="tonexty", fillcolor="rgba(147,51,234,0.06)", name="BB Lower"), row=1, col=1)
+        fig.add_trace(
+            go.Scatter(x=plot_df.index, y=plot_df["BB_UPPER"], mode="lines", line=dict(color="rgba(147,51,234,0.5)", width=1.1), name="BB Upper"),
+            row=1,
+            col=1,
+        )
+        fig.add_trace(
+            go.Scatter(x=plot_df.index, y=plot_df["BB_LOWER"], mode="lines", line=dict(color="rgba(147,51,234,0.5)", width=1.1), fill="tonexty", fillcolor="rgba(147,51,234,0.05)", name="BB Lower"),
+            row=1,
+            col=1,
+        )
     if show_st and "SUPERTREND" in plot_df:
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["SUPERTREND"], mode="lines", line=dict(color="#eab308", width=1.8), name="Supertrend"), row=1, col=1)
+        fig.add_trace(
+            go.Scatter(x=plot_df.index, y=plot_df["SUPERTREND"], mode="lines", line=dict(color="#eab308", width=1.9), name="Supertrend"),
+            row=1,
+            col=1,
+        )
+
+    # --- Institutional Volume Bars With Surge Highlighting (Gold = >= 1.8x Avg) ---
+    vol_ma = plot_df["Volume"].rolling(10, min_periods=1).mean()
+    vol_colors = []
+    for idx_v in range(len(plot_df)):
+        v_cur = float(plot_df["Volume"].iloc[idx_v])
+        v_avg = float(vol_ma.iloc[idx_v])
+        is_up_c = float(plot_df["Close"].iloc[idx_v]) >= float(plot_df["Open"].iloc[idx_v])
+        if v_avg > 0 and v_cur >= 1.8 * v_avg:
+            vol_colors.append("#f59e0b")  # Institutional Volume Surge (Amber/Gold)
+        elif is_up_c:
+            vol_colors.append("rgba(34, 197, 94, 0.65)")
+        else:
+            vol_colors.append("rgba(239, 68, 68, 0.65)")
+
+    fig.add_trace(
+        go.Bar(x=plot_df.index, y=plot_df["Volume"], marker_color=vol_colors, name="Volume (Gold=Surge)", showlegend=True),
+        row=vol_row,
+        col=1,
+    )
+    fig.add_trace(
+        go.Scatter(x=plot_df.index, y=vol_ma, mode="lines", line=dict(color="#475569", width=1.2), name="Vol MA(10)", showlegend=False),
+        row=vol_row,
+        col=1,
+    )
+    fig.update_yaxes(title_text="Vol", gridcolor="rgba(100,116,139,0.14)", row=vol_row, col=1)
 
     vis_low = float(plot_df["Low"].min())
     vis_high = float(plot_df["High"].max())
@@ -1399,14 +1492,18 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
         row=1,
         col=1,
     )
-    if show_rsi:
-        fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["RSI14"], mode="lines", line=dict(color="#7c3aed", width=2.0), name="RSI (14)"), row=2, col=1)
-        fig.add_hrect(y0=70, y1=100, fillcolor="rgba(239, 68, 68, 0.08)", line_width=0, row=2, col=1)
-        fig.add_hrect(y0=0, y1=30, fillcolor="rgba(34, 197, 94, 0.08)", line_width=0, row=2, col=1)
-        fig.add_hline(y=70, line_dash="dash", line_color="#dc2626", line_width=1.2, row=2, col=1)
-        fig.add_hline(y=50, line_dash="dot", line_color="#d97706", line_width=1.2, row=2, col=1)
-        fig.add_hline(y=30, line_dash="dash", line_color="#16a34a", line_width=1.2, row=2, col=1)
-        fig.update_yaxes(title_text="RSI", range=[0, 100], tickvals=[30, 50, 70], gridcolor="rgba(100,116,139,0.18)", row=2, col=1)
+     if show_rsi and rsi_row:
+        fig.add_trace(
+            go.Scatter(x=plot_df.index, y=plot_df["RSI14"], mode="lines", line=dict(color="#7c3aed", width=2.0), name="RSI (14)"),
+            row=rsi_row,
+            col=1,
+        )
+        fig.add_hrect(y0=70, y1=100, fillcolor="rgba(239, 68, 68, 0.08)", line_width=0, row=rsi_row, col=1)
+        fig.add_hrect(y0=0, y1=30, fillcolor="rgba(34, 197, 94, 0.08)", line_width=0, row=rsi_row, col=1)
+        fig.add_hline(y=70, line_dash="dash", line_color="#dc2626", line_width=1.2, row=rsi_row, col=1)
+        fig.add_hline(y=50, line_dash="dot", line_color="#d97706", line_width=1.2, row=rsi_row, col=1)
+        fig.add_hline(y=30, line_dash="dash", line_color="#16a34a", line_width=1.2, row=rsi_row, col=1)
+        fig.update_yaxes(title_text="RSI", range=[0, 100], tickvals=[30, 50, 70], gridcolor="rgba(100,116,139,0.14)", row=rsi_row, col=1)
 
     if timeframe_mode == "Intraday (Custom Tick)":
         tick_idx = [i for i, lbl in enumerate(plot_df.index) if lbl.endswith(":00") or lbl.endswith(":30") or i == len(plot_df) - 1]
@@ -1418,16 +1515,37 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
             if m_key not in seen_months:
                 seen_months.add(m_key)
                 tick_idx.append(i)
-    fig.update_xaxes(type="category", tickmode="array", tickvals=tick_idx, ticktext=[plot_df.index[i] for i in tick_idx], gridcolor="rgba(100,116,139,0.18)")
+
+    fig.update_xaxes(
+        type="category",
+        tickmode="array",
+        tickvals=tick_idx,
+        ticktext=[plot_df.index[i] for i in tick_idx],
+        gridcolor="rgba(100,116,139,0.14)",
+        showspikes=True,
+        spikemode="across",
+        spikesnap="cursor",
+        spikecolor="#64748b",
+        spikethickness=1,
+        spikedash="dot",
+    )
+    fig.update_yaxes(
+        showspikes=True,
+        spikemode="across",
+        spikecolor="#64748b",
+        spikethickness=1,
+        spikedash="dot",
+    )
 
     fig.update_layout(
         title=dict(text=f"{label_name} — {level_horizon} ({zoom_window})", y=0.985, x=0.01, font=dict(size=15)),
         xaxis_rangeslider_visible=False,
         xaxis2_rangeslider_visible=False,
-        bargap=0.45,
+        xaxis3_rangeslider_visible=False,
+        bargap=0.38,
         hovermode="x unified",
-        height=720 if show_rsi else 600,
-        margin=dict(l=60, r=285, t=105, b=40),
+        height=780 if show_rsi else 650,
+        margin=dict(l=60, r=285, t=105, b=35),
         legend=dict(
             orientation="h",
             yanchor="bottom",
@@ -1439,7 +1557,7 @@ def plot_custom_chart(ticker, label_name, timeframe_mode, interval, fast_ema, me
             font=dict(size=11),
         ),
     )
-    st.plotly_chart(fig, width="stretch")
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": True, "scrollZoom": True})
     if macro_notes:
         st.caption(f"📐 **Higher-Timeframe Macro Levels (Outside Current Zoom):** {' • '.join(macro_notes)}")
 
