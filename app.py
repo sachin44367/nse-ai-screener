@@ -2375,18 +2375,81 @@ else:
                     else:
                         st.warning(msg)
     with st.expander("🎛️ Custom Parameter & Indicator Strategy Builder (Build Your Own Scan)", expanded=False):
-        st.caption("Combine any technical indicators, volume thresholds, and moving-average rules on live F&O data.")
+        st.caption(
+            "**Institutional Reference Guide:** "
+            "`ADX > 20` (Trending, `> 25` Strong) • "
+            "`CLV > +0.25` (Long) / `< -0.25` (Short) • "
+            "`RVOL > 1.25x` (Surge `> 1.8x`) • "
+            "`RSI > 55 & < 74` (Bull) / `< 45 & > 26` (Bear) • "
+            "`Squeeze > 55` (BB/KC Coil)"
+        )
         cs1, cs2, cs3, cs4 = st.columns(4)
-        c_dir = cs1.selectbox("Trade Direction", ["ANY (Long & Short)", "LONG Only", "SHORT Only"], key="cust_dir")
-        c_adx = cs2.slider("Min ADX (14)", 0.0, 50.0, 20.0, 1.0, key="cust_adx")
-        c_clv = cs3.slider("Min |CLV| Strength", 0.0, 1.0, 0.20, 0.05, key="cust_clv")
-        c_rvol = cs4.slider("Min Intraday RVOL", 0.0, 5.0, 1.0, 0.1, key="cust_rvol")
+        c_dir = cs1.selectbox(
+            "Trade Bias (CLV > + or < -)",
+            ["ANY (Long & Short)", "LONG Only (CLV > +)", "SHORT Only (CLV < -)"],
+            help="LONG enforces CLV > +threshold; SHORT enforces CLV < -threshold.",
+            key="cust_dir",
+        )
+        c_adx = cs2.slider(
+            "Min ADX (14) [Ref: > 20 | A+ > 25]",
+            0.0,
+            50.0,
+            20.0,
+            1.0,
+            help="ADX < 18 = Choppy/Avoid | ADX > 20 = Trending | ADX > 25 = Strong Institutional Trend",
+            key="cust_adx",
+        )
+        c_clv = cs3.slider(
+            "Min |CLV| [Long > +0.25 | Short < -0.25]",
+            0.0,
+            1.0,
+            0.25,
+            0.05,
+            help="Close Location Value: > +0.25 bullish close (> +0.60 BTST) | < -0.25 bearish close (< -0.60 STBT)",
+            key="cust_clv",
+        )
+        c_rvol = cs4.slider(
+            "Min Intraday RVOL [Ref: > 1.25x]",
+            0.0,
+            5.0,
+            1.25,
+            0.05,
+            help="Relative Volume: < 1.0x weak | > 1.25x institutional participation | > 1.80x volume surge",
+            key="cust_rvol",
+        )
 
         cs5, cs6, cs7, cs8 = st.columns(4)
-        c_rsi = cs5.slider("RSI (14) Range", 0, 100, (30, 80), key="cust_rsi")
-        c_dvol = cs6.slider("Min Daily Vol Ratio", 0.0, 5.0, 1.0, 0.1, key="cust_dvol")
-        c_sqz = cs7.slider("Min Squeeze Score", 0, 100, 0, 5, key="cust_sqz")
-        c_sort = cs8.selectbox("Rank Results By", ["ADX (14)", "RVOL", "Daily Vol Ratio", "Squeeze Score", "Day Chg %"], key="cust_sort")
+        c_rsi = cs5.slider(
+            "RSI (14) [Bull >55,<74 | Bear <45,>26]",
+            0,
+            100,
+            (30, 75),
+            help="Bullish momentum sweet spot: > 55 and < 74 | Bearish momentum: < 45 and > 26 | 45-55 = Neutral",
+            key="cust_rsi",
+        )
+        c_dvol = cs6.slider(
+            "Min Daily Vol Ratio [Ref: > 1.25x]",
+            0.0,
+            5.0,
+            1.0,
+            0.05,
+            help="Today's daily volume vs 20D avg: > 1.25x confirms accumulation/distribution",
+            key="cust_dvol",
+        )
+        c_sqz = cs7.slider(
+            "Min Squeeze Score [Coil > 45 | A+ > 55]",
+            0,
+            100,
+            0,
+            5,
+            help="Volatility Compression (BB inside KC + NR7 + Tight Range): > 45 Coiled | > 55 High-Conviction Coil",
+            key="cust_sqz",
+        )
+        c_sort = cs8.selectbox(
+            "Rank Results By",
+            ["ADX (14)", "RVOL", "Daily Vol Ratio", "Squeeze Score", "Day Chg %"],
+            key="cust_sort",
+        )
 
         ma_rules = st.pills(
             "Mandatory Price & Moving Average Conditions (Optional):",
@@ -2412,9 +2475,9 @@ else:
         )
 
         cdf = full_df.copy()
-        if c_dir == "LONG Only":
+        if "LONG Only" in c_dir:
             cdf = cdf[cdf["CLV"] >= c_clv]
-        elif c_dir == "SHORT Only":
+        elif "SHORT Only" in c_dir:
             cdf = cdf[cdf["CLV"] <= -c_clv]
         else:
             cdf = cdf[cdf["CLV"].abs() >= c_clv]
