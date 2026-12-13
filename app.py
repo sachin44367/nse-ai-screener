@@ -1849,6 +1849,11 @@ def render_interactive_index_desk(
             )
 
             # 2. Unified 3-Mode Institutional Filter (Balanced / Ultra-Strict / BTST & STBT)
+            tmrw_mode_label = (
+                "🌅 Next-Day Watchlist (Enter on 9:15 AM Confirmation)"
+                if not market_open
+                else "⚡ Live BTST / STBT Watchlist (Closing Momentum)"
+            )
             gate_mode = st.radio(
                 "Scan Mode:",
                 [
@@ -1863,6 +1868,7 @@ def render_interactive_index_desk(
             is_tomorrow = gate_mode == tmrw_mode_label
             is_strict = "Ultra-Strict" in gate_mode
             is_unfiltered = "No Gate" in gate_mode
+
 
             if is_unfiltered:
                 qual_df = idx_df.copy()
